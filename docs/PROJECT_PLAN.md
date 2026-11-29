@@ -242,9 +242,9 @@
 
 - 仓库：`https://github.com/youyucat/RoboMaster-UI-Studio`
 - 托管：GitHub Pages（公开仓库免费）
-- 工作流：`.github/workflows/pages.yml`，push `main` 自动部署
+- 托管方式：GitHub Pages 已启用为 `main` 分支根目录，push 自动构建
 - 地址：`https://youyucat.github.io/RoboMaster-UI-Studio/`
-- 首次：Settings → Pages → Source = GitHub Actions（若未自动开启）
+- 备选：Settings → Pages → Source 可切换为 GitHub Actions（如后续引入构建步骤）
 
 ### 7.2 共享组件
 

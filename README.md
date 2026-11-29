@@ -156,7 +156,6 @@ docs/RoboMaster-UI-Studio-介绍帖.docx  论坛发布稿（含截图）
 docs/TEST_REPORT.md                    测试报告与已知限制
 assets/client-bg.png  客户端画面背景（可替换）
 docs/design/          设计系统 + 已安装的 AI 设计规范（frontend-design 等 9 项）
-.github/workflows/    GitHub Pages 自动部署工作流
 ```
 
 ## 工程与数据
@@ -188,10 +187,10 @@ node tests/run.js
 
 仓库：<https://github.com/youyucat/RoboMaster-UI-Studio>
 
-本项目是纯静态站点，已包含 `.github/workflows/pages.yml`：
+本项目是纯静态站点，GitHub Pages 已启用为 **main 分支 / 根目录**：
 
-1. 推送到 `main` 后，GitHub Actions 的 **Deploy UI-Studio to GitHub Pages** 会自动构建并发布。
-2. 首次若未自动开启 Pages：仓库 **Settings → Pages → Source** 选择 **GitHub Actions**，再手动运行一次 workflow。
+1. 推送到 `main` 后，GitHub Pages 会自动重新构建并发布。
+2. 如需切换：仓库 **Settings → Pages → Source = Deploy from a branch → main / (root)**。
 3. 站点地址：<https://youyucat.github.io/RoboMaster-UI-Studio/>
 4. 共享库自动从 `https://youyucat.github.io/RoboMaster-UI-Studio/shared/index.json` 读取，和站点同源。
 
