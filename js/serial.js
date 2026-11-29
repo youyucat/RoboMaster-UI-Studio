@@ -1,0 +1,581 @@
+/* ============================================================
+ * RM-JIT-UI / serial.js —— Web Serial 闭环
+ *
+ *  - To Referee: 清屏 + 当前 Frame, 50ms/包
+ *  - From Robot: 解析 0x0301, 镜像到画布(View.runtime)
+ *  - 纯解析器与 UI 分离, Node 下可直接 feed 测试
+ *
+ * 注意: 0x0301 本身没有 Frame 字段; 一次只能镜像一屏。
+ * ============================================================ */
+'use strict';
+(function() {
+const RMU = window.RMU;
+const VALID_LEN = new Set([8, 21, 36, 81, 111, 51]);
+const TYPE_KEYS = ['line', 'rect', 'round', 'ellipse', 'arc', 'float', 'int', 'text'];
+const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+const delay = ms => new Promise(r => setTimeout(r, ms));
+const hex = (b, n = 16) => Array.from(b.subarray(0, Math.min(n, b.length)))
+  .map(x => x.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+
+function nameOf(b, idx) {
+  const chars = [b[0], b[1], b[2]].map(c => (c >= 32 && c <= 126 ? String.fromCharCode(c) : '?')).join('').trim();
+  return chars || ('R' + String(idx % 100).padStart(2, '0'));
+}
+
+function colorOf(idx) {
+  const c = RMU.COLORS[idx];
+  return c ? c.key : 'main';
+}
+
+/* 15 字节图形 → 本工具图形对象 */
+function unpackFigure(b, idx) {
+  if (!b || b.length < 15) return null;
+  const w1 = u32(b, 3), w2 = u32(b, 7), w3 = u32(b, 11);
+  const operate = w1 & 7;
+  const type = (w1 >>> 3) & 7;
+  const layer = (w1 >>> 6) & 0xf;
+  const color = (w1 >>> 10) & 0xf;
+  const a = (w1 >>> 14) & 0x1ff;
+  const bLen = (w1 >>> 23) & 0x1ff;
+  const width = w2 & 0x3ff;
+  const x = (w2 >>> 10) & 0x7ff;
+  const y = (w2 >>> 21) & 0x7ff;
+  const c = w3 & 0x3ff;
+  const d = (w3 >>> 10) & 0x7ff;
+  const e = (w3 >>> 21) & 0x7ff;
+  const typeKey = TYPE_KEYS[type];
+  if (!typeKey) return null;
+  const name = nameOf(b, idx);
+  const key = `${b[0].toString(16)}-${b[1].toString(16)}-${b[2].toString(16)}`;
+  const fig = { name, type: typeKey, layer, color: colorOf(color), width, x, y, _rxKey: key };
+  if (typeKey === 'line' || typeKey === 'rect') { fig.x2 = d; fig.y2 = e; }
+  else if (typeKey === 'round') { fig.r = c; }
+  else if (typeKey === 'ellipse') { fig.rx = d; fig.ry = e; }
+  else if (typeKey === 'arc') { fig.rx = d; fig.ry = e; fig.a0 = a; fig.a1 = bLen; }
+  else if (typeKey === 'float') {
+    fig.fontSize = a;
+    fig.value = ((c | (d << 10) | (e << 21)) | 0) / 1000;
+  } else if (typeKey === 'int') {
+    fig.fontSize = a;
+    fig.value = (c | (d << 10) | (e << 21)) | 0;
+  } else if (typeKey === 'text') {
+    fig.fontSize = a;
+    fig.text = '';
+  }
+  return { operate, key, name, fig, bLen };
+}
+
+/* 解析 content_id + sender + receiver + payload */
+function decodePacket(data, raw) {
+  if (!data || data.length < 6) return { sender: 0, receiver: 0, contentId: 0, events: [] };
+  const contentId = u16(data, 0);
+  const sender = u16(data, 2);
+  const receiver = u16(data, 4);
+  const payload = data.subarray(6);
+  const events = [];
+  if (contentId === 0x0100) {
+    if (payload.length >= 2) {
+      events.push(payload[0] === 2
+        ? { type: 'clearAll' }
+        : { type: 'clearLayer', layer: payload[1] });
+    }
+  } else if (contentId === 0x0110) {
+    if (payload.length >= 15) {
+      const u = unpackFigure(payload.subarray(0, 15), 0);
+      if (u && u.operate) {
+        const n = Math.min(u.bLen, 30, Math.max(0, payload.length - 15));
+        let text = '';
+        for (let i = 0; i < n; i++) {
+          const ch = payload[15 + i];
+          text += (ch >= 32 && ch <= 126) ? String.fromCharCode(ch) : ' ';
+        }
+        u.fig.text = text;
+        events.push({ type: u.operate === 3 ? 'remove' : (u.operate === 1 ? 'add' : 'update'), key: u.key, name: u.name, fig: u.fig });
+      }
+    }
+  } else if (contentId >= 0x0101 && contentId <= 0x0104) {
+    const n = contentId === 0x0101 ? 1 : contentId === 0x0102 ? 2 : contentId === 0x0103 ? 5 : 7;
+    for (let i = 0; i < n; i++) {
+      const off = i * 15;
+      if (off + 15 > payload.length) break;
+      const u = unpackFigure(payload.subarray(off, off + 15), i);
+      if (!u || !u.operate) continue;
+      events.push({ type: u.operate === 3 ? 'remove' : (u.operate === 1 ? 'add' : 'update'), key: u.key, name: u.name, fig: u.fig });
+    }
+  }
+  return { sender, receiver, contentId, events, bytes: raw ? raw.length : (6 + payload.length) };
+}
+
+class SerialDecoder {
+  constructor(opts) {
+    opts = opts || {};
+    this.buf = new Uint8Array(0);
+    this.onPacket = opts.onPacket || (() => {});
+    this.onError = opts.onError || (() => {});
+    this.frames = 0;
+    this.bytes = 0;
+  }
+  feed(chunk) {
+    if (!chunk || !chunk.length) return;
+    this.bytes += chunk.length;
+    const merged = new Uint8Array(this.buf.length + chunk.length);
+    merged.set(this.buf, 0);
+    merged.set(chunk, this.buf.length);
+    this.buf = merged;
+    while (this.buf.length >= 7) {
+      if (this.buf[0] !== 0xA5) { this.buf = this.buf.subarray(1); continue; }
+      const len = u16(this.buf, 1);
+      if (!VALID_LEN.has(len)) {
+        this.onError('length error ' + len, this.buf);
+        this.buf = this.buf.subarray(1);
+        continue;
+      }
+      const total = 9 + len;
+      if (this.buf.length < total) break;
+      const frame = this.buf.subarray(0, total);
+      const crc8 = RMU.crc8(frame.subarray(0, 4));
+      const cmd = u16(frame, 5);
+      const crc16 = RMU.crc16(frame.subarray(0, 7 + len));
+      const got16 = u16(frame, 7 + len);
+      if (crc8 !== frame[4] || cmd !== 0x0301 || crc16 !== got16) {
+        this.onError(`frame error crc8=${crc8 === frame[4]} cmd=${cmd === 0x0301} crc16=${crc16 === got16}`, frame);
+        this.buf = this.buf.subarray(1);
+        continue;
+      }
+      const data = frame.subarray(7, 7 + len);
+      const packet = decodePacket(data, frame);
+      this.frames++;
+      this.onPacket(packet, frame);
+      this.buf = this.buf.subarray(total);
+    }
+    if (this.buf.length > 4096) this.buf = this.buf.subarray(this.buf.length - 4096);
+  }
+}
+
+class SerialSession {
+  constructor(opts) {
+    opts = opts || {};
+    this.onLog = opts.onLog || (() => {});
+    this.onState = opts.onState || (() => {});
+    this.onMirror = opts.onMirror || (() => {});
+    this.port = null;
+    this.reader = null;
+    this.writer = null;
+    this.connected = false;
+    this.busy = false;
+    this.connecting = false;
+    this.mirroring = false;
+    this.reading = false;
+    this.txAbort = false;
+    this.txSeq = 0;
+    this.baud = 115200;
+    this.filter = true;
+    this.mirror = new Map();
+    this.mismatch = 0;
+    this.decoder = new SerialDecoder({
+      onPacket: (p, raw) => this._onPacket(p, raw),
+      onError: (msg, raw) => this.onLog('warn', `解析: ${msg} · ${hex(raw, 12)}`),
+    });
+  }
+  _robotId() {
+    if (window.Model && window.Model.s && window.Model.s.project) return window.Model.s.project.robotId || 1;
+    return 1;
+  }
+  _emitState(extra) {
+    this.onState(Object.assign({
+      connected: this.connected, busy: this.busy, mirroring: this.mirroring, baud: this.baud,
+    }, extra || {}));
+  }
+  async connect(opts) {
+    if (this.connected || this.connecting) return;
+    this.connecting = true;
+    try {
+      const nav = (typeof navigator !== 'undefined') ? navigator : null;
+      if (!nav || !nav.serial) throw new Error('Web Serial 不可用：需 Chrome/Edge，并使用 https 或 localhost');
+      opts = opts || {};
+      this.baud = opts.baudRate || 115200;
+      this.port = await nav.serial.requestPort();
+      await this.port.open({
+        baudRate: this.baud,
+        dataBits: opts.dataBits || 8,
+        stopBits: opts.stopBits || 1,
+        parity: opts.parity || 'none',
+        flowControl: 'none',
+      });
+      this.reader = this.port.readable.getReader();
+      this.writer = this.port.writable.getWriter();
+      this.connected = true;
+      this.reading = true;
+      this.txAbort = false;
+      this.txSeq = 0;
+      this.mismatch = 0;
+      this.decoder.buf = new Uint8Array(0);
+      this.onLog('info', `串口已连接 · ${this.baud} baud · 8N1`);
+      this._emitState();
+      this.readLoop();
+    } finally {
+      this.connecting = false;
+    }
+  }
+  async readLoop() {
+    try {
+      while (this.reading && this.reader) {
+        const { value, done } = await this.reader.read();
+        if (done) break;
+        if (value && value.length) this.decoder.feed(value);
+      }
+    } catch (e) {
+      if (this.reading) this.onLog('error', '串口读取失败: ' + (e && e.message || e));
+    } finally {
+      if (this.connected && !this.reading) return; /* disconnect() 会负责收尾 */
+      if (this.connected) {
+        this.connected = false;
+        this.stopMirror();
+        this._emitState();
+        this.onLog('warn', '串口已断开');
+      }
+    }
+  }
+  async disconnect() {
+    this.txAbort = true;
+    this.reading = false;
+    this.stopMirror();
+    try { if (this.reader) await this.reader.cancel(); } catch (_) {}
+    try { if (this.reader) this.reader.releaseLock(); } catch (_) {}
+    try { if (this.writer) this.writer.releaseLock(); } catch (_) {}
+    try { if (this.port) await this.port.close(); } catch (_) {}
+    this.reader = null; this.writer = null; this.port = null;
+    if (this.connected) {
+      this.connected = false;
+      this.onLog('info', '串口已断开');
+    }
+    this._emitState();
+  }
+  startMirror() {
+    if (!this.connected) throw new Error('请先连接串口');
+    if (this.mirroring) return;
+    if (window.Runner && window.Runner.playing) window.Runner.stop();
+    if (window.Model) window.Model.select([]);
+    this.mirror.clear();
+    this.mirroring = true;
+    window.__serialMirroring = true;
+    if (window.View) window.View.setRuntime([]);
+    this.onLog('info', '开始镜像 0x0301; 0x0301 无 Frame 字段, 一次监视一帧');
+    this._emitState();
+    this.onMirror(0);
+  }
+  stopMirror() {
+    if (!this.mirroring) return;
+    this.mirroring = false;
+    window.__serialMirroring = false;
+    this.mirror.clear();
+    if (window.View) window.View.setRuntime(null);
+    this.onLog('info', '停止镜像, 回到设计画面');
+    this._emitState();
+    this.onMirror(0);
+  }
+  feed(chunk) { this.decoder.feed(chunk); }
+  _onPacket(p, raw) {
+    const robotId = this._robotId();
+    const clientId = (robotId + 0x100) & 0xffff;
+    if (this.filter && (p.sender !== robotId || p.receiver !== clientId)) {
+      this.mismatch++;
+      if (this.mismatch === 1 || this.mismatch % 100 === 0) {
+        this.onLog('warn', `忽略不匹配包 sender=${p.sender} receiver=${p.receiver} (期望 ${robotId}/${clientId}) ×${this.mismatch}`);
+      }
+      return;
+    }
+    if (!p.events.length) {
+      this.onLog('warn', `RX 0x${p.contentId.toString(16)} ${p.bytes}B: 无事件`);
+      return;
+    }
+    if (!this.mirroring) {
+      this.onLog('rx', `RX 0x${p.contentId.toString(16)} ${p.bytes}B · ${p.events.length} 事件 (监视未开启)`);
+      return;
+    }
+    this.onLog('rx', `RX 0x${p.contentId.toString(16)} ${p.bytes}B · ${p.events.length} 事件 · ${hex(raw, 12)}`);
+    let changed = false;
+    for (const ev of p.events) {
+      if (ev.type === 'clearAll') {
+        this.mirror.clear(); changed = true;
+        this.onLog('del', 'CLEAR ALL');
+      } else if (ev.type === 'clearLayer') {
+        for (const [k, f] of [...this.mirror]) if (f.layer === ev.layer) this.mirror.delete(k);
+        changed = true;
+        this.onLog('del', `CLEAR LAYER ${ev.layer}`);
+      } else if (ev.type === 'remove') {
+        this.mirror.delete(ev.key); changed = true;
+        this.onLog('del', `- ${ev.name}`);
+      } else {
+        const existed = this.mirror.has(ev.key);
+        this.mirror.set(ev.key, ev.fig); changed = true;
+        this.onLog(existed ? 'upd' : 'add', `${existed ? '~' : '+'} ${ev.name} ${ev.fig.type} L${ev.fig.layer}`);
+      }
+    }
+    if (changed && window.View) {
+      window.View.setRuntime([...this.mirror.values()]);
+      this.onMirror(this.mirror.size);
+    }
+  }
+  async sendFrame(figs, robotId) {
+    if (!this.connected || !this.writer) throw new Error('串口未连接');
+    if (this.mirroring) throw new Error('请先停止 From Robot 监视');
+    if (window.Runner && window.Runner.playing) window.Runner.stop();
+    this.busy = true;
+    this.txAbort = false;
+    this._emitState();
+    try {
+      const rid = robotId || this._robotId();
+      const seq = this.txSeq;
+      const clear = RMU.buildFrame(RMU.buildDeletePayload('all'), rid, seq);
+      const packets = RMU.frameToSerialFrames(figs || [], rid, (seq + 1) & 0xff);
+      const list = [clear, ...packets];
+      this.txSeq = (this.txSeq + list.length) & 0xff;
+      const totalBytes = list.reduce((a, f) => a + f.length, 0);
+      this.onLog('tx', `TX 开始: ${list.length} 包 / ${totalBytes}B (清屏 + 当前帧)`);
+      for (let i = 0; i < list.length; i++) {
+        if (this.txAbort) { this.onLog('warn', 'TX 已取消'); break; }
+        const frame = list[i];
+        await this.writer.write(frame);
+        this.onLog('tx', `TX ${i + 1}/${list.length} ${frame.length}B · ${hex(frame, 10)}`);
+        this._emitState({ tx: i + 1, txTotal: list.length, txBytes: totalBytes });
+        await delay(50);
+      }
+      this.onLog('info', `TX 完成: ${list.length} 包 / ${totalBytes}B`);
+    } finally {
+      this.busy = false;
+      this._emitState();
+    }
+  }
+}
+
+window.SerialDecoder = SerialDecoder;
+window.SerialSession = SerialSession;
+window.decodeSerialPacket = decodePacket;
+
+/* ---------------- UI ---------------- */
+function initSerialUI() {
+  const $ = s => document.querySelector(s);
+  const modal = $('#modalSerial');
+  if (!modal) return;
+  const logBox = $('#serialLog');
+  const mini = $('#serialMini');
+  const session = new SerialSession({
+    onLog: (level, text) => appendLog(level, text),
+    onState: () => renderState(),
+    onMirror: n => {
+      $('#serialRx').textContent = session.mirroring ? `镜像 ${n} 图` : '';
+      if (mini) $('#serialMiniText').textContent = session.mirroring ? `镜像中 · ${n} 图` : '镜像中';
+    },
+  });
+  window.SerialUI = { session };
+
+  function appendLog(level, text) {
+    const line = document.createElement('div');
+    line.className = 'serial-line ' + level;
+    const d = new Date();
+    const ts = d.toLocaleTimeString('zh-CN', { hour12: false });
+    line.textContent = `[${ts}] ${text}`;
+    const nearBottom = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24;
+    logBox.appendChild(line);
+    while (logBox.childElementCount > 500) logBox.removeChild(logBox.firstChild);
+    if (nearBottom) logBox.scrollTop = logBox.scrollHeight;
+  }
+  function renderState(st) {
+    st = st || {};
+    const connected = st.connected !== undefined ? st.connected : session.connected;
+    $('#serialPortState').textContent = connected ? `已连接 · ${session.baud} baud` : '未连接';
+    $('#serialPortState').classList.toggle('ok', connected);
+    $('#serialConnect').hidden = connected;
+    $('#serialDisconnect').hidden = !connected;
+    if (mini && !session.mirroring) mini.hidden = true;
+    if (mini && session.mirroring && !modal.hidden) mini.hidden = true;
+    $('#serialSend').disabled = !connected || session.busy || session.mirroring;
+    $('#serialMirror').disabled = !connected;
+    $('#serialMirror').textContent = session.mirroring ? '停止监视' : '开始监视';
+    $('#serialRobotId').textContent = String(Model.s.project.robotId || 1);
+    if (st.tx && st.txTotal) $('#serialTx').textContent = `${st.tx}/${st.txTotal} 包 · ~${st.txBytes}B`;
+    else if (!session.busy) $('#serialTx').textContent = '';
+  }
+  function runSelfTest() {
+    const out = $('#serialSelfResult');
+    out.className = 'serial-selftest-result';
+    try {
+      const current = Model.curFigs();
+      const fixture = [
+        { name: 'T01', type: 'line', x: 100, y: 200, x2: 400, y2: 260, width: 3, color: 'main', layer: 0 },
+        { name: 'T02', type: 'rect', x: 500, y: 300, x2: 640, y2: 380, width: 2, color: 'yellow', layer: 1 },
+        { name: 'T03', type: 'round', x: 300, y: 600, r: 24, width: 4, color: 'green', layer: 2 },
+        { name: 'T04', type: 'ellipse', x: 700, y: 700, rx: 40, ry: 20, width: 2, color: 'purple', layer: 0 },
+        { name: 'T05', type: 'arc', x: 900, y: 500, rx: 60, ry: 40, a0: 30, a1: 120, width: 3, color: 'cyan', layer: 0 },
+        { name: 'T06', type: 'text', x: 1200, y: 300, fontSize: 20, text: 'CRC TEST', width: 2, color: 'white', layer: 0 },
+        { name: 'T07', type: 'int', x: 1400, y: 400, fontSize: 16, value: -123, width: 2, color: 'pink', layer: 0 },
+        { name: 'T08', type: 'float', x: 1400, y: 500, fontSize: 16, value: 1.234, width: 2, color: 'orange', layer: 0 },
+      ];
+      const rid = Model.s.project.robotId || 1;
+      function checkSet(name, figs) {
+        const frames = RMU.frameToSerialFrames(figs, rid, 17);
+        const bytes = RMU.concatFrames(frames);
+        const read = chunks => {
+          let packets = 0, events = [], errs = [];
+          const dec = new SerialDecoder({
+            onPacket: p => { packets++; events.push(...p.events); },
+            onError: msg => errs.push(msg),
+          });
+          for (const c of chunks) dec.feed(c);
+          return { packets, events, errs };
+        };
+        const whole = read([bytes]);
+        const split = read(Array.from(bytes, b => Uint8Array.of(b)));
+        const issues = [];
+        if (whole.errs.length || split.errs.length) issues.push('CRC/长度错误');
+        if (whole.packets !== frames.length) issues.push(`整包解析 ${whole.packets}/${frames.length}`);
+        if (split.packets !== frames.length) issues.push(`逐字节解析 ${split.packets}/${frames.length}`);
+        if (whole.events.length !== figs.length) issues.push(`事件 ${whole.events.length}/${figs.length}`);
+        const byName = new Map(whole.events.map(e => [e.name, e]));
+        for (const f of figs) {
+          const ev = byName.get(f.name);
+          if (!ev) { issues.push(`缺少 ${f.name}`); continue; }
+          if (ev.fig.type !== f.type) issues.push(`${f.name} 类型`);
+          if (f.type === 'text' && ev.fig.text !== String(f.text || '').slice(0, 30)) issues.push(`${f.name} 文本`);
+          if (f.type === 'line' && (ev.fig.x !== f.x || ev.fig.y !== f.y || ev.fig.x2 !== f.x2 || ev.fig.y2 !== f.y2)) issues.push(`${f.name} 几何`);
+          if (f.type === 'round' && (ev.fig.x !== f.x || ev.fig.y !== f.y || ev.fig.r !== f.r)) issues.push(`${f.name} 几何`);
+          if (f.type === 'int' && ev.fig.value !== f.value) issues.push(`${f.name} 数值`);
+        }
+        return { name, figs: figs.length, frames: frames.length, bytes: bytes.length, issues };
+      }
+      const runs = [];
+      if (current.length) runs.push(checkSet('当前帧', current));
+      runs.push(checkSet('固定样例', fixture));
+      const bad = runs.filter(r => r.issues.length);
+      if (bad.length) {
+        out.classList.add('err');
+        out.textContent = ['未通过', ...bad.map(r => `${r.name}: ${r.issues.slice(0, 3).join(' / ')}`)].join(String.fromCharCode(10));
+        appendLog('error', '协议自检失败: ' + bad.map(r => r.name + ' ' + r.issues[0]).join('; '));
+        return;
+      }
+      out.classList.add('ok');
+      out.textContent = ['通过', ...runs.map(r => `${r.name} ${r.figs}图 / ${r.frames}包 / ${r.bytes}B`)].join(String.fromCharCode(10));
+      appendLog('info', `协议回环自检通过: ${runs.map(r => r.name + ' ' + r.frames + '包').join(' · ')}`);
+    } catch (e) {
+      out.classList.add('err');
+      out.textContent = '自检异常: ' + (e && e.message || e);
+      appendLog('error', '协议自检异常: ' + (e && e.message || e));
+    }
+  }
+
+  function open() {
+    modal.hidden = false;
+    if (mini) mini.hidden = true;
+    renderState();
+    if (!('serial' in navigator)) appendLog('warn', '当前浏览器不支持 Web Serial; 请用 Chrome/Edge + https/localhost');
+  }
+  function minimize() {
+    modal.hidden = true;
+    if (mini) mini.hidden = false;
+  }
+  async function shutdown() {
+    session.stopMirror();
+    await session.disconnect();
+    modal.hidden = true;
+    if (mini) mini.hidden = true;
+    window.__serialMirroring = false;
+  }
+  function bind(id, fn) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', fn);
+  }
+  bind('btnSerial', open);
+  bind('serialConnect', async () => {
+    try {
+      await session.connect({
+        baudRate: +$('#serialBaud').value,
+        dataBits: +$('#serialDataBits').value,
+        stopBits: +$('#serialStopBits').value,
+        parity: $('#serialParity').value,
+      });
+    } catch (e) {
+      appendLog('error', '连接失败: ' + (e && e.message || e));
+    }
+    renderState();
+  });
+  bind('serialDisconnect', async () => { await session.disconnect(); renderState(); });
+  bind('serialSend', async () => {
+    try {
+      await session.sendFrame(Model.curFigs(), Model.s.project.robotId);
+    } catch (e) {
+      appendLog('error', '发送失败: ' + (e && e.message || e));
+    }
+    renderState();
+  });
+  bind('serialMirror', () => {
+    try {
+      if (session.mirroring) {
+        session.stopMirror();
+        modal.hidden = false;
+        if (mini) mini.hidden = true;
+      } else {
+        session.startMirror();
+        minimize();
+      }
+    } catch (e) {
+      appendLog('error', e.message || String(e));
+    }
+    renderState();
+  });
+  bind('serialMiniStop', () => {
+    session.stopMirror();
+    if (mini) mini.hidden = true;
+    modal.hidden = false;
+    renderState();
+  });
+  bind('serialMiniOpen', () => {
+    modal.hidden = false;
+    if (mini) mini.hidden = true;
+    renderState();
+  });
+  bind('serialClearLog', () => { logBox.textContent = ''; });
+  bind('serialSelfTest', runSelfTest);
+  if (window.Model) window.Model.on(() => { if (!modal.hidden) renderState(); });
+  $('#serialFilter').addEventListener('change', e => {
+    session.filter = e.target.checked;
+    appendLog('info', e.target.checked ? '只接收本机 ID 包' : '接收所有包');
+  });
+  modal.addEventListener('click', e => {
+    if (e.target.closest('[data-close]') || e.target.classList.contains('modal-backdrop')) {
+      e.preventDefault();
+      if (session.mirroring) minimize();
+      else shutdown();
+    }
+  });
+  window.addEventListener('keydown', e => {
+    if (modal.hidden) {
+      if (mini && !mini.hidden && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        session.stopMirror();
+        mini.hidden = true;
+        modal.hidden = false;
+        renderState();
+      }
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (session.mirroring) minimize();
+      else shutdown();
+      return;
+    }
+    if (!session.mirroring) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    e.stopPropagation();
+    if (['Delete', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+  }, true);
+  renderState();
+}
+
+if (typeof document !== 'undefined' && document.getElementById('modalSerial')) initSerialUI();
+})();

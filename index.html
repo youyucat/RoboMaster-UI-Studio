@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="RoboMaster UI-Studio — RoboMaster 裁判系统客户端 UI 设计仿真器">
+<title>RoboMaster UI-Studio · 裁判系统 UI 设计仿真器</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css?v=20261130at">
+<script>
+/* 启动错误捕获: 控制台 + title 提示 */
+window.__errs = [];
+window.addEventListener('error', e => { window.__errs.push(e.message + ' @' + (e.filename || '') + ':' + e.lineno); });
+window.addEventListener('unhandledrejection', e => { window.__errs.push('promise: ' + (e.reason && e.reason.message || e.reason)); });
+</script>
+</head>
+<body>
+
+<header class="menubar">
+  <div class="brand" aria-label="RoboMaster UI-Studio">
+    <svg class="brand-mark" width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
+      <path d="M3 15 L8 4 L13 12 L19 3" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="19" cy="3" r="2.4" fill="var(--accent)"/>
+    </svg>
+    <span class="brand-name">RoboMaster UI-Studio</span>
+    <button type="button" class="brand-sub brand-credit" id="btnCredit" title="设置工程署名 / 来源">UI 绘制仿真器</button>
+  </div>
+
+  <button class="project-chip" id="projectChip" title="当前工程 · 点击定位工程树">未命名工程</button>
+
+  <nav class="mode-nav" role="tablist" aria-label="工作区">
+    <button class="mode-btn active" data-left="draw" role="tab" aria-selected="true">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 L4 9 L11.5 1.5 L14 4 L6.5 11.5 Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9.5 3.5 L12 6" stroke="currentColor" stroke-width="1.2"/></svg>绘制
+    </button>
+    <button class="mode-btn" data-left="project" role="tab" aria-selected="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4.5 H7 L8.5 6 H14.5 V12.5 H1.5 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M1.5 6 V4.5" stroke="currentColor" stroke-width="1.3"/></svg>工程
+    </button>
+    <button class="mode-btn" data-left="layers" role="tab" aria-selected="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 L14 5 L8 8 L2 5 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M2 8 L8 11 L14 8 M2 11 L8 14 L14 11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>图层
+    </button>
+    <button class="mode-btn" data-left="components" role="tab" aria-selected="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="2" width="5" height="5" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="5" height="5" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="9" width="5" height="5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>组件
+    </button>
+  </nav>
+
+  <div class="menubar-right">
+    <div class="seg" role="group" aria-label="队伍颜色">
+      <button class="seg-btn seg-red" id="teamRed" title="红方视角">红</button>
+      <button class="seg-btn seg-blue" id="teamBlue" title="蓝方视角">蓝</button>
+    </div>
+    <select id="robotId" class="select" aria-label="机器人 ID"></select>
+    <button class="btn btn-primary" id="btnPlay" title="动态仿真: 组件跟随模拟信号联动 (P)">
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1.5 L10.5 6 L2 10.5 Z" fill="currentColor"/></svg>
+      播放
+    </button>
+    <button class="btn btn-sm btn-toggle" id="btnLoop" title="循环播放">循环</button>
+    <select id="playSpeed" class="select" title="播放速度" style="width:60px">
+      <option value="0.5">0.5×</option>
+      <option value="1" selected>1×</option>
+      <option value="2">2×</option>
+      <option value="4">4×</option>
+    </select>
+  </div>
+</header>
+
+<div class="actionbar">
+  <button class="tool-action" id="btnNewProject" title="新建工程 (Ctrl+N)">新建</button>
+  <button class="tool-action" id="btnOpen" title="导入 .json / .rmui 为新工程 (Ctrl+O)">导入</button>
+  <button class="tool-action" id="btnSaveNow" title="立即保存到浏览器 (Ctrl+S)">保存</button>
+  <div class="menu" id="exportMenu">
+    <button class="tool-action" id="btnExport" aria-haspopup="true" aria-expanded="false">导出 ▾</button>
+    <div class="menu-pop" role="menu" hidden>
+      <button class="menu-item" id="btnExportCStatic" role="menuitem">下位机 C 代码 · 静态 (.h/.c)</button>
+      <button class="menu-item" id="btnExportCDynamic" role="menuitem">下位机 C 代码 · 动态 (.h/.c)</button>
+      <button class="menu-item" id="btnExportBin" role="menuitem">串口帧二进制 (.bin)</button>
+      <button class="menu-item" id="btnExportRmui" role="menuitem">南航设计器格式 (.rmui)</button>
+      <button class="menu-item" id="btnExportJson" role="menuitem">本工具工程 (.json)</button>
+      <div class="menu-sep"></div>
+      <button class="menu-item" id="btnCreditMenu" role="menuitem">工程署名 / 来源…</button>
+    </div>
+  </div>
+  <button class="tool-action" id="btnSerial" title="串口闭环与协议自检">串口</button>
+  <button class="tool-action" id="btnHelp" title="协议与操作说明 (F1)">帮助</button>
+  <span class="toolbar-sep"></span>
+  <button class="tool-action" id="btnUndo" title="撤销 (Ctrl+Z)">撤销</button>
+  <button class="tool-action" id="btnRedo" title="重做 (Ctrl+Y)">重做</button>
+  <span class="toolbar-sep"></span>
+  <button class="tool-action active" id="btnSnap" title="吸附/对齐辅助线 (G；按住 Alt 临时关闭)">吸附</button>
+  <button class="tool-action" id="btnFit" title="适配窗口 (Ctrl+0)">适配</button>
+  <button class="tool-action" id="btnZoomOut" title="缩小 (Ctrl+-)">−</button>
+  <span class="zoom-label" id="zoomLabel" title="点击恢复 100%">100%</span>
+  <button class="tool-action" id="btnZoomIn" title="放大 (Ctrl++)">＋</button>
+  <span class="toolbar-sep"></span>
+  <button class="tool-action active" id="btnBg" title="显示/隐藏客户端画面背景">背景</button>
+  <label class="bg-opacity" title="背景透明度"><input type="range" id="bgOpacity" min="10" max="95" value="45"></label>
+  <button class="tool-action" id="btnBgFile" title="替换背景截图">换背景</button>
+  <input type="file" id="bgFile" accept="image/*" hidden>
+  <span class="actionbar-hint">空格平移 · 滚轮缩放 · Ctrl/Shift 多选</span>
+  <input type="file" id="fileOpen" accept=".json,.rmui" hidden>
+  <input type="file" id="componentFile" accept=".json,.rmuic,.rmuic.json" hidden>
+</div>
+
+<main class="workspace">
+  <!-- 左栏: 随顶部模式切换 -->
+  <aside class="side side-left">
+    <section class="left-view active" id="leftDraw">
+      <div class="tree-head">
+        <h2 class="tree-title">绘制工具</h2>
+      </div>
+      <div class="tool-grid" id="toolGrid" role="toolbar" aria-label="绘制工具">
+      <button class="tool-btn" data-tool="select" title="选择/移动 (V)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2 L12.5 9 L8.5 9.8 L10.5 14 L8.8 14.7 L6.8 10.5 L4 13 Z" fill="currentColor"/></svg><span>选择</span><kbd>V</kbd>
+      </button>
+      <button class="tool-btn" data-tool="line" title="直线 (L)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14 L14 2" stroke="currentColor" stroke-width="1.8"/></svg><span>直线</span><kbd>L</kbd>
+      </button>
+      <button class="tool-btn" data-tool="rect" title="矩形 (R)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>矩形</span><kbd>R</kbd>
+      </button>
+      <button class="tool-btn" data-tool="round" title="正圆 (C)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>正圆</span><kbd>C</kbd>
+      </button>
+      <button class="tool-btn" data-tool="ellipse" title="椭圆 (E)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="8" rx="6" ry="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>椭圆</span><kbd>E</kbd>
+      </button>
+      <button class="tool-btn" data-tool="arc" title="圆弧 (A) — 拖拽后可用手柄调角度">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 12 A 6 6 0 0 1 13.5 12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>圆弧</span><kbd>A</kbd>
+      </button>
+      <button class="tool-btn" data-tool="text" title="字符 (T)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4 H13 M8 4 V13" stroke="currentColor" stroke-width="1.6"/></svg><span>字符</span><kbd>T</kbd>
+      </button>
+      <button class="tool-btn" data-tool="int" title="整数 (I)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 5 H12 M8 5 V12" stroke="currentColor" stroke-width="1.6"/><path d="M5 14 h6" stroke="currentColor" stroke-width="1.6"/></svg><span>整数</span><kbd>I</kbd>
+      </button>
+      <button class="tool-btn" data-tool="float" title="浮点数 (F) — 客户端显示 3 位小数">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 5 H12 M8 5 V11" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="13.6" r="1.3" fill="currentColor"/></svg><span>浮点</span><kbd>F</kbd>
+      </button>
+      </div>
+      <div class="draw-help">
+        <p>拖拽画布绘制；<kbd>Shift</kbd> 约束水平/垂直/正方形，<kbd>Alt</kbd> 临时关闭吸附。</p>
+        <p>方向键微调，<kbd>Del</kbd> 删除，<kbd>Ctrl+Z</kbd> 撤销。</p>
+      </div>
+    </section>
+
+    <section class="left-view" id="leftProject" hidden>
+      <div class="tree-head">
+        <h2 class="tree-title">工程 <span class="tree-count" id="projectCount">0</span></h2>
+        <div class="tree-actions">
+          <button class="tree-btn" id="btnNewProjectTree" title="新建工程">+ 工程</button>
+          <button class="tree-btn" id="btnAddFrame" title="新建帧">+ 帧</button>
+        </div>
+      </div>
+      <div class="explorer-tree" id="projectList"></div>
+    </section>
+
+    <section class="left-view" id="leftLayers" hidden>
+      <div class="tree-head">
+        <h2 class="tree-title">图层 <span class="tree-count" id="figCountTag"></span></h2>
+      </div>
+      <div class="explorer-tree" id="figList"></div>
+      <div class="layer-actions">
+        <button class="btn btn-sm" id="btnClearLayer">清空图层</button>
+        <button class="btn btn-sm btn-danger" id="btnDeleteSel">删除选中</button>
+      </div>
+    </section>
+
+    <section class="left-view" id="leftComponents" hidden>
+      <div class="tree-head">
+        <h2 class="tree-title">组件 <span class="tree-count" id="presetCount"></span></h2>
+        <div class="tree-actions">
+          <button class="tree-btn" id="btnImportComponent" title="导入 .rmuic.json 组件">导入</button>
+          <button class="tree-btn" id="btnShareComponent" title="导出选中图形为共享组件">分享</button>
+        </div>
+      </div>
+      <button type="button" class="preset-source" id="presetSource" hidden></button>
+      <div id="presetList" class="preset-list"></div>
+    </section>
+  </aside>
+
+  <!-- 中央: 客户端仿真画布 -->
+  <section class="stage" aria-label="客户端仿真画布">
+    <div class="hud-frame" id="hudFrame">
+      <canvas id="cvMain"></canvas>
+      <input id="inlineText" class="inline-text" type="text" maxlength="30" autocomplete="off" spellcheck="false" aria-label="编辑文字" hidden>
+      <div class="hud-corner hud-tl" aria-hidden="true"></div>
+      <div class="hud-corner hud-tr" aria-hidden="true"></div>
+      <div class="hud-corner hud-bl" aria-hidden="true"></div>
+      <div class="hud-corner hud-br" aria-hidden="true"></div>
+      <div class="hud-tag" id="hudTag">CLIENT 1920×1080 · 原点左下</div>
+      <div class="hud-empty" id="hudEmpty" hidden>
+        <p class="hud-empty-title">空帧</p>
+        <p class="hud-empty-body">按 <kbd>L</kbd> 画一条直线，或从左侧预设库插入准星 / 血量条 / 指示灯。</p>
+      </div>
+    </div>
+
+  </section>
+
+  <!-- 右栏: 属性 / 校验 -->
+  <aside class="side side-right">
+    <section class="panel panel-grow">
+      <h2 class="panel-title">属性 <span class="panel-sub" id="propTarget">未选中</span></h2>
+      <div id="propPanel" class="prop-panel">
+        <p class="prop-placeholder">选中图形后在此编辑协议字段。<br>拖拽画布手柄可实时调整端点 / 半径 / 角度。</p>
+      </div>
+    </section>
+    <section class="panel">
+      <h2 class="panel-title">校验 <span class="panel-sub" id="checkCount">0 错误 · 0 警告</span></h2>
+      <div id="checkList" class="check-list"><p class="prop-placeholder">协议约束: 名称 3 字节 ASCII · 坐标 0~2047 · 每层 ≤7 图 · 字符 ≤30 字节</p></div>
+    </section>
+    <section class="panel">
+      <h2 class="panel-title">协议统计 <span class="panel-sub" id="protoStat">—</span></h2>
+      <div class="proto-rows" id="protoRows">
+        <div class="proto-row"><span>图形</span><b id="stFig">0</b></div>
+        <div class="proto-row"><span>串口包</span><b id="stPkt">0</b></div>
+        <div class="proto-row"><span>本帧字节</span><b id="stBytes">0</b></div>
+        <div class="proto-row"><span>频率预算</span><b id="stBudget">30Hz / 3720B·s</b></div>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<footer class="statusbar">
+  <a class="status-mail" href="mailto:1052382124@qq.com?subject=RoboMaster UI-Studio 反馈">反馈: 1052382124@qq.com</a>
+  <span class="status-sep"></span>
+  <span class="status-coord" id="coordReadout">x —&nbsp;&nbsp;y —</span>
+  <span class="status-sep"></span>
+  <span class="status-sel" id="selReadout">未选中</span>
+  <span class="status-flex"></span>
+  <span class="status-save" id="saveState">自动保存</span>
+  <span class="status-msg" id="statusMsg"></span>
+  <span class="status-mode" id="playBadge" hidden>● 播放中 <span id="playStat"></span></span>
+</footer>
+
+<!-- 代码导出 -->
+<div class="modal-backdrop" id="modalCode" hidden>
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="导出">
+    <header class="modal-head">
+      <h2 id="codeTitle">导出</h2>
+      <div class="modal-head-actions">
+        <button class="btn btn-sm" id="btnCopyCode">复制</button>
+        <button class="btn btn-sm btn-primary" id="btnDownloadCode">下载</button>
+        <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="code-tabs" id="codeTabs" role="tablist" hidden></div>
+    <pre class="code-view" id="codeArea"></pre>
+  </div>
+</div>
+
+<!-- 串口闭环 -->
+<div class="modal-backdrop" id="modalSerial" hidden>
+  <div class="modal modal-serial" role="dialog" aria-modal="true" aria-label="串口闭环">
+    <header class="modal-head">
+      <h2>串口闭环 <span class="serial-state" id="serialPortState">未连接</span></h2>
+      <div class="modal-head-actions">
+        <button class="btn btn-sm btn-primary" id="serialConnect">连接</button>
+        <button class="btn btn-sm" id="serialDisconnect" hidden>断开</button>
+        <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="modal-body serial-body">
+      <div class="serial-grid">
+        <section class="serial-section">
+          <h3>连接</h3>
+          <label class="serial-field"><span>波特率</span>
+            <select class="select" id="serialBaud">
+              <option value="115200" selected>115200</option>
+              <option value="921600">921600</option>
+              <option value="460800">460800</option>
+              <option value="230400">230400</option>
+              <option value="1000000">1000000</option>
+              <option value="1152000">1152000</option>
+              <option value="57600">57600</option>
+            </select>
+          </label>
+          <div class="serial-field"><span>数据位</span><select class="select" id="serialDataBits"><option>8</option><option>7</option></select></div>
+          <div class="serial-field"><span>停止位</span><select class="select" id="serialStopBits"><option>1</option><option>2</option></select></div>
+          <div class="serial-field"><span>校验</span><select class="select" id="serialParity"><option value="none">None</option><option value="even">Even</option><option value="odd">Odd</option></select></div>
+          <div class="serial-field"><span>机器人 ID</span><b id="serialRobotId">1</b></div>
+          <label class="serial-check"><input type="checkbox" id="serialFilter" checked> 只接收本机包</label>
+          <p class="serial-hint">Chrome/Edge · https 或 localhost。串口流需与裁判系统 User 串口同源。</p>
+        </section>
+        <section class="serial-section">
+          <h3>To Referee</h3>
+          <p class="serial-hint">先发 0x0100 清屏，再发当前 Frame；50ms/包，避免超过 30Hz。</p>
+          <button class="btn btn-primary" id="serialSend" disabled>发送当前帧</button>
+          <div class="serial-progress" id="serialTx"></div>
+          <p class="serial-hint">发送时自动停止画布播放；请在真实客户端确认 ID/颜色。</p>
+        </section>
+        <section class="serial-section">
+          <h3>From Robot</h3>
+          <p class="serial-hint">校验 CRC/长度，镜像 add/update/remove。0x0301 无 Frame 字段，一次监视一帧。</p>
+          <button class="btn" id="serialMirror" disabled>开始监视</button>
+          <div class="serial-progress" id="serialRx"></div>
+          <p class="serial-hint">监视时会清空画布运行时层，停止后恢复设计。</p>
+        </section>
+      </div>
+      <div class="serial-selftest">
+        <div>
+          <h3>协议回环自检</h3>
+          <p class="serial-hint">用当前帧生成真实 0x0301 帧，再按逐字节和整包两种方式喂给同一解码器，校验 CRC、包数、图形数量与文本内容。不需要连接硬件。</p>
+        </div>
+        <button class="btn btn-primary" id="serialSelfTest">运行自检</button>
+        <div class="serial-selftest-result" id="serialSelfResult">尚未运行</div>
+      </div>
+      <div class="serial-log-head">
+        <span>串口日志</span>
+        <button class="btn btn-sm" id="serialClearLog">清空</button>
+      </div>
+      <div class="serial-log" id="serialLog" role="log" aria-live="polite"></div>
+    </div>
+  </div>
+</div>
+
+<div class="serial-mini" id="serialMini" hidden>
+  <span class="serial-mini-dot"></span>
+  <span id="serialMiniText">镜像中</span>
+  <button class="btn btn-sm" id="serialMiniStop">停止</button>
+  <button class="btn btn-sm" id="serialMiniOpen">面板</button>
+</div>
+
+<!-- 工程署名 -->
+<div class="modal-backdrop" id="modalCredit" hidden>
+  <div class="modal modal-credit" role="dialog" aria-modal="true" aria-label="工程署名与来源">
+    <header class="modal-head">
+      <h2>工程署名 / 来源</h2>
+      <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
+    </header>
+    <div class="modal-body">
+      <p class="serial-hint">随 .json / .rmui 导出，并写入生成的 C 代码注释；不进入 0x0301 协议数据，纯协议帧 .bin 不携带署名。他人导入后会在此处看到战队来源。</p>
+      <label class="field"><span>战队</span>
+        <input type="text" id="creditTeam" maxlength="60" placeholder="例如：河北工业大学山海Mas战队">
+      </label>
+      <label class="field"><span>作者 / 来源</span>
+        <input type="text" id="creditSource" maxlength="160" placeholder="例如：战队开源工程 / 设计者 ID">
+      </label>
+      <label class="field field-top"><span>备注</span>
+        <textarea id="creditNote" maxlength="240" rows="3" placeholder="可选：版本、授权、还原说明"></textarea>
+      </label>
+      <div class="modal-actions">
+        <button class="btn" data-close>取消</button>
+        <button class="btn btn-primary" id="creditSave">保存署名</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 分享 / 导出组件 -->
+<div class="modal-backdrop" id="modalShare" hidden>
+  <div class="modal modal-credit" role="dialog" aria-modal="true" aria-label="分享组件">
+    <header class="modal-head">
+      <h2>分享组件到组件库</h2>
+      <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
+    </header>
+    <div class="modal-body">
+      <p class="serial-hint" id="shareCount">将导出当前选中图形；没有选中时导出整个当前帧。文件可被他人导入本工具，也可提交到公共共享库。</p>
+      <label class="field"><span>组件名</span><input type="text" id="shareName" maxlength="40" placeholder="例如：自瞄锁定框"></label>
+      <label class="field"><span>战队 / 作者</span><input type="text" id="shareTeam" maxlength="60" placeholder="例如：金陵科技学院CR战队"></label>
+      <label class="field"><span>来源</span><input type="text" id="shareSource" maxlength="160" placeholder="原创 / 复刻工程 / 设计者 ID"></label>
+      <label class="field field-top"><span>说明</span><textarea id="shareDesc" maxlength="240" rows="2" placeholder="组件用途、数据来源"></textarea></label>
+      <p class="serial-hint">公共共享库使用本仓库 <span class="mono-x">shared/index.json</span>：把导出的 .rmuic.json 放进 <span class="mono-x">shared/components/</span> 并提交 index 条目即可让所有访问者看到（GitHub PR）。</p>
+      <div class="modal-actions">
+        <button class="btn" data-close>取消</button>
+        <button class="btn" id="shareCopy">复制 JSON</button>
+        <button class="btn btn-primary" id="shareExport">下载组件文件</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 工程 C 代码编辑 -->
+<div class="modal-backdrop" id="modalCProject" hidden>
+  <div class="modal modal-code-edit" role="dialog" aria-modal="true" aria-label="工程 C 代码">
+    <header class="modal-head">
+      <h2>C 工程代码 <span class="serial-state" id="cProjectMode">静态</span></h2>
+      <div class="modal-head-actions">
+        <select class="select" id="cProjectModeSel" style="width:82px;height:24px;font-size:11px">
+          <option value="static">静态</option>
+          <option value="dynamic">动态</option>
+        </select>
+        <button class="btn btn-sm" id="cProjectRegen">重新生成</button>
+        <button class="btn btn-sm btn-primary" id="cProjectSave">保存到工程</button>
+        <button class="btn btn-sm" id="cProjectDownload">下载当前文件</button>
+        <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="cproject-tabs" id="cProjectTabs" role="tablist"></div>
+    <textarea class="cproject-area" id="cProjectArea" spellcheck="false" autocomplete="off" aria-label="C 代码编辑器"></textarea>
+    <div class="cproject-status" id="cProjectStatus">可直接修改；保存后随工程 JSON 保存，导出 C 代码时优先使用工程内版本。</div>
+  </div>
+</div>
+
+<!-- 项目动态逻辑 -->
+<div class="modal-backdrop" id="modalLogic" hidden>
+  <div class="modal modal-logic" role="dialog" aria-modal="true" aria-label="项目动态逻辑">
+    <header class="modal-head">
+      <h2>项目动态逻辑 <span class="serial-state" id="logicBindCount">0 绑定</span></h2>
+      <div class="modal-head-actions">
+        <button class="btn btn-sm" id="logicAdd">添加信号</button>
+        <button class="btn btn-sm btn-primary" id="logicPlay">保存并播放</button>
+        <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="modal-body logic-body">
+      <p class="serial-hint">信号是工程级运行时变量，播放时按波形在最小/最大间变化。到画布选中图形 → 属性面板「动态绑定」选择信号和效果；同一信号的图形会一起联动。</p>
+      <div class="logic-signals" id="logicSignals"></div>
+      <div class="logic-actions">
+        <button class="btn btn-primary" id="logicSave">保存逻辑</button>
+        <button class="btn" data-close>取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 帮助 -->
+<div class="modal-backdrop" id="modalHelp" hidden>
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="帮助">
+    <header class="modal-head">
+      <h2>协议速查 · 操作说明</h2>
+      <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
+    </header>
+    <div class="modal-body help-body" id="helpBody"></div>
+  </div>
+</div>
+
+<!-- 确认 -->
+<div class="modal-backdrop" id="modalConfirm" hidden>
+  <div class="modal modal-slim" role="alertdialog" aria-modal="true">
+    <div class="modal-body">
+      <p id="confirmText" class="confirm-text"></p>
+      <div class="modal-actions modal-actions-center">
+        <button class="btn" data-close>取消</button>
+        <button class="btn btn-danger-solid" id="confirmOk">确认</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="js/protocol.js?v=20261130at"></script>
+<script src="js/dynamic.js?v=20261130at"></script>
+<script src="js/codegen.js?v=20261130at"></script>
+<script src="js/projects.js?v=20261130at"></script>
+<script src="js/model.js?v=20261130at"></script>
+<script src="js/view.js?v=20261130at"></script>
+<script src="js/presets.js?v=20261130at"></script>
+<script src="js/team-presets.js?v=20261130at"></script>
+<script src="js/shared.js?v=20261130at"></script>
+<script src="js/main.js?v=20261130at"></script>
+<script src="js/serial.js?v=20261130at"></script>
+</body>
+</html>

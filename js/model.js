@@ -1,0 +1,417 @@
+/* ============================================================
+ * RM-JIT-UI / model.js —— 工程状态模型
+ * 状态单一来源: project(frames/robotId/team) + 视图状态(selection/tool)
+ * 撤销栈快照式(上限 50), localStorage 自动保存, .rmui/JSON 兼容
+ * ============================================================ */
+'use strict';
+(function() {
+const RMU = window.RMU;
+
+const LS_KEY = 'rmjitui.project.v1';
+const HISTORY_MAX = 50;
+const PS = () => window.ProjectStore;
+function clone(v) { return JSON.parse(JSON.stringify(v)); }
+
+function state() {
+  return {
+    project: RMU.emptyProject(),
+    tool: 'select',          // select|line|rect|round|ellipse|arc|text|int|float
+    selected: [],            // 当前帧内选中的图形名
+    clipboard: null,
+    editing: false,          // 播放/仿真模式中, 编辑器锁定
+  };
+}
+
+const Model = {
+  s: state(),
+  _history: [],
+  _future: [],
+  _listeners: [],
+  _saveTimer: null,
+  _ready: false,
+
+  /* ---- 订阅 ---- */
+  on(fn) { this._listeners.push(fn); },
+  emit(what) { for (const fn of this._listeners) fn(what || {}); },
+
+  /* ---- 快照/撤销 ---- */
+  _snapshot() { return JSON.stringify(this.s.project); },
+  pushHistory() {
+    this._history.push(this._snapshot());
+    if (this._history.length > HISTORY_MAX) this._history.shift();
+    this._future.length = 0;
+    this.scheduleSave();
+  },
+  undo() {
+    if (!this._history.length) return false;
+    this._future.push(this._snapshot());
+    const meta = this.s.project.meta;
+    this.s.project = JSON.parse(this._history.pop());
+    if (meta) this.s.project.meta = meta; /* 署名不随图形撤销丢失 */
+    if (!this.s.project.frames[this.s.project.cur]) this.s.project.cur = Object.keys(this.s.project.frames)[0];
+    this._pruneSelection();
+    this.scheduleSave();
+    this.emit({ changed: true, history: true });
+    return true;
+  },
+  redo() {
+    if (!this._future.length) return false;
+    this._history.push(this._snapshot());
+    const meta = this.s.project.meta;
+    this.s.project = JSON.parse(this._future.pop());
+    if (meta) this.s.project.meta = meta;
+    this._pruneSelection();
+    this.scheduleSave();
+    this.emit({ changed: true, history: true });
+    return true;
+  },
+
+  /* ---- 持久化 ---- */
+  scheduleSave() {
+    clearTimeout(this._saveTimer);
+    this._saveTimer = setTimeout(() => this.saveNow(), 400);
+  },
+  saveNow() {
+    if (!this._ready) return;
+    try {
+      if (PS()) PS().saveActive(this.s.project);
+      localStorage.setItem(LS_KEY, JSON.stringify(this.s.project));
+      this._saveOk = true;
+      this._lastSaved = Date.now();
+      window.dispatchEvent(new CustomEvent('rmu:saved', { detail: { ok: true, at: this._lastSaved } }));
+    } catch (e) {
+      this._saveOk = false;
+      window.dispatchEvent(new CustomEvent('rmu:saved', { detail: { ok: false, error: e } }));
+    }
+  },
+  /* 载入数据规范化: 钳制到协议字段范围(编码时同样会钳制) */
+  _normalizeProject(p) {
+    const lim = RMU.LIMITS;
+    const cl = (v, max) => Math.max(0, Math.min(max, Math.round(Number(v) || 0)));
+    /* 工程署名: 不参与协议, 随 json/rmui 传播并写入 C 注释 */
+    const m = (p.meta && typeof p.meta === 'object') ? p.meta : {};
+    p.meta = {
+      teamName: String(m.teamName || '').trim().slice(0, 60),
+      source: String(m.source || '').trim().slice(0, 160),
+      note: String(m.note || '').trim().slice(0, 240),
+    };
+    if (RMU.Dynamic) p.dynamic = RMU.Dynamic.normalize(p.dynamic);
+    for (const fn of Object.keys(p.frames)) for (const f of p.frames[fn]) {
+      if (RMU.Dynamic && f.dyn) f.dyn = RMU.Dynamic.normalizeDyn(f, p);
+      f.x = cl(f.x, lim.coordMax); f.y = cl(f.y, lim.coordMax);
+      if (f.x2 !== undefined) { f.x2 = cl(f.x2, lim.coordMax); f.y2 = cl(f.y2, lim.coordMax); }
+      if (f.type === 'round') f.r = cl(f.r, lim.radiusMax);
+      if (f.rx !== undefined) f.rx = cl(f.rx, lim.coordMax);
+      if (f.ry !== undefined) f.ry = cl(f.ry, lim.coordMax);
+      if (f.width !== undefined) f.width = Math.max(1, Math.min(lim.widthMax, Math.round(f.width) || 1));
+      if (f.fontSize !== undefined) f.fontSize = cl(f.fontSize, lim.fontSizeMax);
+      if (f.layer !== undefined) f.layer = Math.max(0, Math.min(lim.layerMax, f.layer | 0));
+      if (f.type === 'text') f.text = String(f.text || '').slice(0, lim.textMax);
+      if (!f.name) f.name = 'A00';
+    }
+  },
+  loadSaved() {
+    try {
+      const store = PS();
+      let rec = store && store.active();
+      /* 首次运行/旧版迁移后没有工程: 建立一个空白工程, 工程树始终有当前项 */
+      if (!rec && store) rec = store.add(RMU.emptyProject(), '未命名工程');
+      if (rec && rec.project && rec.project.frames && Object.keys(rec.project.frames).length) {
+        const p = clone(rec.project);
+        if (!p.bg) p.bg = RMU.emptyProject().bg;
+        this._normalizeProject(p);
+        this.s.project = p;
+        this._pruneSelection();
+        this._ready = true;
+        return true;
+      }
+    } catch (e) { /* 损坏则从空白工程开始 */ }
+    this._ready = true;
+    return false;
+  },
+
+  /* ---- 工程级操作 ---- */
+  replaceProject(p) {
+    if (!p.bg) p.bg = RMU.emptyProject().bg;
+    this._normalizeProject(p);
+    this.s.project = p;
+    this.s.selected = [];
+    this._history = []; this._future = [];
+    this.scheduleSave();
+    this.emit({ changed: true, structure: true, meta: true, selection: true });
+  },
+  newProject(name) {
+    this.saveNow();
+    const store = PS();
+    const p = RMU.emptyProject();
+    const rec = store.add(p, name || '未命名工程');
+    this._activateRecord(rec);
+    return rec;
+  },
+  _activateRecord(rec) {
+    if (!rec) return false;
+    const p = rec.project && rec.project.frames ? clone(rec.project) : RMU.emptyProject();
+    this.replaceProject(p);
+    this.s.tool = 'select';
+    this.emit({ project: true });
+    return true;
+  },
+  openProject(id) {
+    const store = PS();
+    if (!store || store.activeId() === id) return false;
+    const rec = store.get(id);
+    if (!rec) return false;
+    this.saveNow();
+    store.setActive(id);
+    return this._activateRecord(rec);
+  },
+  importProject(project, name) {
+    this.saveNow();
+    const rec = PS().add(project, name || '导入工程');
+    this._activateRecord(rec);
+    return rec;
+  },
+  deleteProject(id) {
+    this.saveNow();
+    const wasActive = PS().activeId() === id;
+    if (!PS().remove(id)) return false;
+    if (wasActive) {
+      const rec = PS().active();
+      if (rec) this._activateRecord(rec);
+      else {
+        const blank = PS().add(RMU.emptyProject(), '未命名工程');
+        this._activateRecord(blank);
+      }
+    }
+    this.emit({ project: true });
+    return true;
+  },
+  renameProject(id, name) {
+    const ok = PS().rename(id, name);
+    if (ok) this.emit({ project: true });
+    return ok;
+  },
+  currentProject() {
+    return PS() ? PS().get(PS().activeId()) : null;
+  },
+  setRobotId(id) { this.s.project.robotId = id | 0; this.scheduleSave(); this.emit({ meta: true }); },
+  setTeam(team) {
+    this.s.project.team = team === 'blue' ? 'blue' : 'red';
+    this.scheduleSave(); this.emit({ meta: true, redraw: true });
+  },
+  setBg(patch) {
+    this.s.project.bg = Object.assign(RMU.emptyProject().bg, this.s.project.bg || {}, patch);
+    this.scheduleSave();
+    this.emit({ meta: true, redraw: true });
+  },
+  setMeta(patch) {
+    const cur = this.s.project.meta || {};
+    const next = Object.assign({}, cur, patch || {});
+    this.s.project.meta = {
+      teamName: String(next.teamName || '').trim().slice(0, 60),
+      source: String(next.source || '').trim().slice(0, 160),
+      note: String(next.note || '').trim().slice(0, 240),
+    };
+    this.scheduleSave();
+    this.emit({ meta: true });
+  },
+
+  /* ---- 帧操作 ---- */
+  frames() { return Object.keys(this.s.project.frames); },
+  cur() { return this.s.project.cur; },
+  curFigs() { return this.s.project.frames[this.s.project.cur] || []; },
+  setFrame(name) {
+    if (!this.s.project.frames[name]) return;
+    this.s.project.cur = name;
+    this.s.selected = [];
+    this.scheduleSave();
+    this.emit({ frame: true, selection: true, redraw: true });
+  },
+  addFrame(name) {
+    let n = name;
+    let i = 1;
+    while (!n || this.s.project.frames[n]) { n = 'frame' + (++i); }
+    this.pushHistory();
+    this.s.project.frames[n] = [];
+    this.s.project.cur = n;
+    this.s.selected = [];
+    this.emit({ structure: true, frame: true, redraw: true });
+  },
+  removeFrame(name) {
+    const names = this.frames();
+    if (names.length <= 1) return;
+    this.pushHistory();
+    delete this.s.project.frames[name];
+    if (this.s.project.cur === name) this.s.project.cur = names.find(n => n !== name);
+    this.s.selected = [];
+    this.emit({ structure: true, frame: true, redraw: true });
+  },
+  renameFrame(oldName, newName) {
+    if (!newName || newName === oldName || this.s.project.frames[newName]) return;
+    this.pushHistory();
+    const figs = this.s.project.frames[oldName];
+    delete this.s.project.frames[oldName];
+    this.s.project.frames[newName] = figs;
+    if (this.s.project.cur === oldName) this.s.project.cur = newName;
+    this.emit({ structure: true, frame: true });
+  },
+
+  /* ---- 图形操作 ---- */
+  addFigure(fig) {
+    const figs = this.curFigs();
+    this.pushHistory();
+    fig.name = RMU.nextName(figs);
+    figs.push(fig);
+    this.emit({ changed: true, redraw: true });
+    return fig;
+  },
+  /* 组件组 ID: 同一次插入的图形共享, 单击整组选中 */
+  nextGroupId() {
+    this._gid = (this._gid || 0) + 1;
+    return 'G' + Date.now().toString(36) + '_' + this._gid;
+  },
+  insertFigures(list) {
+    const figs = this.curFigs();
+    this.pushHistory();
+    const gid = this.nextGroupId();
+    const groupIds = new Map();
+    for (const f of list) {
+      f.name = RMU.nextName(figs);
+      if (f._groupKey) {
+        if (!groupIds.has(f._groupKey)) groupIds.set(f._groupKey, groupIds.size ? this.nextGroupId() : gid);
+        f._group = groupIds.get(f._groupKey);
+        delete f._groupKey;
+      } else {
+        f._group = gid;
+      }
+      figs.push(f);
+    }
+    this.emit({ changed: true, redraw: true, structure: true });
+    return list;
+  },
+  updateFigure(name, patch) {
+    const f = this.getFigure(name);
+    if (!f) return;
+    Object.assign(f, patch);
+    this.scheduleSave();
+    this.emit({ changed: true, redraw: true, selection: true });
+  },
+  removeFigures(names) {
+    const set = new Set(names);
+    const figs = this.curFigs();
+    this.pushHistory();
+    this.s.project.frames[this.s.project.cur] = figs.filter(f => !set.has(f.name));
+    this.s.selected = this.s.selected.filter(n => !set.has(n));
+    this.emit({ changed: true, redraw: true });
+  },
+  clearLayer(layer) {
+    const figs = this.curFigs();
+    this.pushHistory();
+    this.s.project.frames[this.s.project.cur] = figs.filter(f => f.layer !== layer);
+    this._pruneSelection();
+    this.emit({ changed: true, redraw: true });
+  },
+  duplicateSelected() {
+    const names = this.s.selected;
+    if (!names.length) return;
+    const figs = this.curFigs();
+    const clones = [];
+    for (const n of names) {
+      const f = figs.find(x => x.name === n);
+      if (f) clones.push(JSON.parse(JSON.stringify(f)));
+    }
+    this.pushHistory();
+    const gid = this.nextGroupId();
+    for (const c of clones) { c.name = RMU.nextName(figs); c._group = gid; c.x += 20; c.y += 20; if (c.x2 !== undefined) { c.x2 += 20; c.y2 += 20; } figs.push(c); }
+    this.s.selected = clones.map(c => c.name);
+    this.emit({ changed: true, redraw: true, selection: true });
+  },
+  copySelected() {
+    const figs = this.curFigs();
+    this.s.clipboard = this.s.selected
+      .map(n => figs.find(x => x.name === n))
+      .filter(Boolean)
+      .map(f => JSON.parse(JSON.stringify(f)));
+  },
+  pasteClipboard() {
+    if (!this.s.clipboard || !this.s.clipboard.length) return;
+    const figs = this.curFigs();
+    const clones = this.s.clipboard.map(f => JSON.parse(JSON.stringify(f)));
+    this.pushHistory();
+    const gid = this.nextGroupId();
+    for (const c of clones) { c.name = RMU.nextName(figs); c._group = gid; c.x += 20; c.y += 20; if (c.x2 !== undefined) { c.x2 += 20; c.y2 += 20; } figs.push(c); }
+    this.s.selected = clones.map(c => c.name);
+    this.emit({ changed: true, redraw: true, selection: true });
+  },
+  moveSelected(dx, dy) {
+    const cl = v => Math.max(0, Math.min(RMU.LIMITS.coordMax, Math.round(v)));
+    for (const n of this.s.selected) {
+      const f = this.getFigure(n);
+      if (!f) continue;
+      f.x = cl(f.x + dx); f.y = cl(f.y + dy);
+      if (f.x2 !== undefined) { f.x2 = cl(f.x2 + dx); f.y2 = cl(f.y2 + dy); }
+    }
+    this.scheduleSave();
+    this.emit({ changed: true, redraw: true });
+  },
+  bringToLayer(names, layer) {
+    layer = Math.max(0, Math.min(RMU.LIMITS.layerMax, layer | 0));
+    const targets = names.map(n => this.getFigure(n)).filter(f => f && f.layer !== layer);
+    if (!targets.length) return false;
+    this.pushHistory();
+    for (const f of targets) f.layer = layer;
+    this.emit({ changed: true, redraw: true, structure: true });
+    return true;
+  },
+
+  getFigure(name) { return this.curFigs().find(f => f.name === name); },
+
+  /* ---- 选择 ---- */
+  select(names, additive) {
+    const list = Array.isArray(names) ? names : [names];
+    if (additive) {
+      for (const n of list) {
+        const i = this.s.selected.indexOf(n);
+        if (i >= 0) this.s.selected.splice(i, 1); else this.s.selected.push(n);
+      }
+    } else {
+      this.s.selected = list.slice();
+    }
+    this.emit({ selection: true, redraw: true });
+  },
+  addSelection(names) {
+    const list = Array.isArray(names) ? names : [names];
+    const set = new Set(this.s.selected);
+    for (const n of list) set.add(n);
+    this.s.selected = [...set];
+    this.emit({ selection: true, redraw: true });
+  },
+  clearSelection() { this.s.selected = []; this.emit({ selection: true, redraw: true }); },
+  _pruneSelection() {
+    const figs = this.curFigs();
+    const names = new Set(figs.map(f => f.name));
+    this.s.selected = this.s.selected.filter(n => names.has(n));
+  },
+
+  /* ---- 校验 ---- */
+  validateCur() { return RMU.validateFrame(this.curFigs()); },
+
+  /* ---- 协议导出视图 ---- */
+  protoSummary() {
+    const figs = this.curFigs();
+    const packets = RMU.frameToPackets(figs, this.s.project.robotId);
+    const bytes = packets.reduce((a, p) => a + 15 + p.payload.length, 0); /* 9B 帧头 + 6B 内容头 + payload */
+    const layerCount = {};
+    figs.forEach(f => layerCount[f.layer] = (layerCount[f.layer] || 0) + 1);
+    return {
+      figures: figs.length,
+      packets: packets.length,
+      bytes,
+      maxLayer: Object.keys(layerCount).length ? Math.max(...Object.keys(layerCount).map(Number)) : -1,
+      layerCount,
+    };
+  },
+};
+
+window.Model = Model;
+})();

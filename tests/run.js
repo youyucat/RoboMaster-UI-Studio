@@ -1,0 +1,111 @@
+/* ============================================================
+ * RM-JIT-UI / tests/run.js —— 无构建 Node 协议/动态回归
+ * 运行: node tests/run.js
+ * ============================================================ */
+'use strict';
+const assert = require('assert');
+global.window = global.window || {};
+
+require('../js/protocol.js');
+require('../js/dynamic.js');
+require('../js/codegen.js');
+require('../js/serial.js');
+
+const RMU = window.RMU;
+const out = [];
+function test(name, fn) {
+  try { fn(); out.push({ name, ok: true }); }
+  catch (e) { out.push({ name, ok: false, error: e && e.message || String(e) }); }
+}
+
+const fixtures = [
+  { name: 'L01', type: 'line', x: 10, y: 20, x2: 200, y2: 20, width: 3, color: 'main', layer: 0 },
+  { name: 'R01', type: 'rect', x: 30, y: 40, x2: 100, y2: 80, width: 2, color: 'yellow', layer: 0 },
+  { name: 'C01', type: 'round', x: 300, y: 300, r: 25, width: 2, color: 'green', layer: 1 },
+  { name: 'E01', type: 'ellipse', x: 500, y: 300, rx: 40, ry: 20, width: 2, color: 'purple', layer: 1 },
+  { name: 'A01', type: 'arc', x: 700, y: 300, rx: 50, ry: 50, a0: 30, a1: 120, width: 3, color: 'cyan', layer: 1 },
+  { name: 'T01', type: 'text', x: 800, y: 500, fontSize: 20, text: 'HEAT 42', width: 2, color: 'white', layer: 2 },
+  { name: 'I01', type: 'int', x: 900, y: 500, fontSize: 20, value: -42, width: 2, color: 'pink', layer: 2 },
+  { name: 'F01', type: 'float', x: 1000, y: 500, fontSize: 20, value: 1.234, width: 2, color: 'orange', layer: 2 },
+];
+
+test('protocol: 8 类型 1/2/5/7 拆包 + 文本独立包', () => {
+  const packets = RMU.frameToPackets(fixtures, 1);
+  assert.strictEqual(packets.length, 3);
+  assert.deepStrictEqual(packets.map(p => p.contentId), [0x0103, 0x0110, 0x0102]);
+});
+
+test('protocol: 帧头/CRC 可被解码器完整还原', () => {
+  const frames = RMU.frameToSerialFrames(fixtures, 1, 7);
+  const bytes = RMU.concatFrames(frames);
+  let packets = 0, events = 0, errs = 0;
+  const dec = new window.SerialDecoder({
+    onPacket: p => { packets++; events += p.events.length; },
+    onError: () => { errs++; },
+  });
+  dec.feed(bytes);
+  assert.strictEqual(errs, 0);
+  assert.strictEqual(packets, frames.length);
+  assert.strictEqual(events, fixtures.length);
+});
+
+test('protocol: 逐字节流式解析不丢包', () => {
+  const frames = RMU.frameToSerialFrames(fixtures, 1, 0);
+  const bytes = RMU.concatFrames(frames);
+  let packets = 0;
+  const dec = new window.SerialDecoder({ onPacket: () => { packets++; } });
+  for (const b of bytes) dec.feed(Uint8Array.of(b));
+  assert.strictEqual(packets, frames.length);
+});
+
+test('dynamic: sine 0/50/100% 映射到绑定 min/max', () => {
+  const p = RMU.emptyProject();
+  RMU.Dynamic.ensure(p);
+  const f = { name: 'D01', type: 'line', x: 0, y: 0, x2: 0, y2: 0, width: 2, color: 'main', layer: 0,
+    dyn: { enabled: true, signal: 'heat', effect: 'x2', min: 250, max: 420, decimals: 0, colors: ['green','yellow','red'] } };
+  assert.strictEqual(RMU.Dynamic.apply(f, p, 0).x2, 250);
+  assert.strictEqual(RMU.Dynamic.apply(f, p, 1).x2, 335);
+  assert.strictEqual(RMU.Dynamic.apply(f, p, 2).x2, 420);
+});
+
+test('dynamic: timeline 步数与文本效果', () => {
+  const p = RMU.emptyProject(); RMU.Dynamic.ensure(p);
+  const f = { name: 'T01', type: 'text', x: 0, y: 0, fontSize: 20, text: '0', width: 2, color: 'white', layer: 0,
+    dyn: { enabled: true, signal: 'hp', effect: 'text', min: 0, max: 600, decimals: 0 } };
+  const steps = RMU.Dynamic.timeline(p, [f], 4000, 100);
+  assert.strictEqual(steps.length, 41);
+  assert.ok(steps.every(s => s.figs[0].name === 'T01'));
+});
+
+test('rmui: export/import 保留 meta 与图形', () => {
+  const p = RMU.emptyProject();
+  p.frames.default = fixtures.map(f => Object.assign({}, f));
+  p.meta = { teamName: '测试战队', source: '单元测试', note: '' };
+  const obj = RMU.exportRmui(p);
+  assert.strictEqual(obj.meta.teamName, '测试战队');
+  const back = RMU.importRmui(obj);
+  assert.strictEqual(back.meta.teamName, '测试战队');
+  assert.strictEqual(back.frames.default.length, fixtures.length);
+});
+
+test('codegen: 静态/动态 C 文件齐全', () => {
+  const p = RMU.emptyProject();
+  p.frames.default = fixtures.map(f => Object.assign({}, f));
+  for (const mode of ['static', 'dynamic']) {
+    const r = RMU.generateC(p, { mode });
+    assert.ok(r.ok, JSON.stringify(r.diagnostics));
+    for (const n of ['rm_ui.h', 'rm_ui.c', 'README.md', 'CMakeLists.txt']) assert.ok(r.files[n], n);
+  }
+});
+
+test('bin: 导出帧数与串口帧一致', () => {
+  const p = RMU.emptyProject();
+  p.frames.default = fixtures.map(f => Object.assign({}, f));
+  const frames = RMU.frameToSerialFrames(fixtures, 1, 0);
+  assert.strictEqual(RMU.exportBin(p).length, RMU.concatFrames(frames).length);
+});
+
+for (const r of out) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + (r.ok ? '' : ' :: ' + r.error));
+const failed = out.filter(r => !r.ok);
+console.log(`\n${out.length - failed.length}/${out.length} passed`);
+process.exit(failed.length ? 1 : 0);

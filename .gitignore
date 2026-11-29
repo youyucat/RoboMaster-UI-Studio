@@ -1,0 +1,11 @@
+# Local/editor
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.tmp-*
+uitest.rmui
+# Dependencies/builds (project is zero-build)
+node_modules/
+dist/
+build/
