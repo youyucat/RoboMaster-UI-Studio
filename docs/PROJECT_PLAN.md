@@ -264,7 +264,7 @@
 - [ ] 控制台零异常；关键路径无回归。
 - [ ] README / 计划书 / 帖子 / License 就位。
 - [ ] 无测试数据、临时文件、密钥、个人路径。
-- [ ] `.gitignore`、`.nojekyll`、Pages workflow 检查。
+- [ ] `.gitignore`、`.nojekyll`、Pages 分支配置检查。
 - [ ] 远端仓库已有 LICENSE 保留。
 
 发布步骤：

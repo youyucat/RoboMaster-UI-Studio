@@ -77,3 +77,11 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 2. 用 1920×1080 再走一遍视觉审查。
 3. 把交互式回归固化为 Playwright CI。
 4. 共享组件库加入首条真实组件并验证 Pages 索引。
+
+
+## 7. 上线验证
+
+- GitHub 仓库：https://github.com/youyucat/RoboMaster-UI-Studio
+- GitHub Pages：https://youyucat.github.io/RoboMaster-UI-Studio/
+- Pages 已按 `main` 分支根目录构建成功（HTTP 200）；入口、CSS、JS、`shared/index.json`、介绍帖 docx 均可访问。
+- 公开站点实际加载：标题正确、`Model`/`ProjectStore` 初始化、44 个预设、共享索引请求成功、控制台零未捕获异常。
