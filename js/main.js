@@ -849,7 +849,9 @@ $('#logicPlay')?.addEventListener('click', () => {
 });
 
 /* ============ 组件分享 / 导入 ============ */
+let shareDraft = null;
 function shareSourceFigures() {
+  if (shareDraft && Array.isArray(shareDraft.figs)) return shareDraft.figs;
   const selected = Model.s.selected.map(n => Model.getFigure(n)).filter(Boolean);
   return selected.length ? selected : Model.curFigs();
 }
@@ -883,19 +885,23 @@ function fillShareCategories() {
     sel.appendChild(o);
   }
 }
-function openShareModal() {
+function openShareModal(prefill) {
+  shareDraft = prefill || null;
   const figs = shareSourceFigures();
   if (!figs.length) { toast('当前帧为空，先绘制或插入组件', 'info'); return; }
   const meta = Model.s.project.meta || {};
+  const d = shareDraft || {};
   fillShareCategories();
-  $('#shareName').value = shareDefaultName();
-  $('#shareCategory').value = suggestShareCategory(figs);
-  $('#shareTeam').value = meta.teamName || '';
-  $('#shareSource').value = meta.source || '';
-  $('#shareDesc').value = '';
-  $('#shareCount').textContent = Model.s.selected.length
-    ? `将导出选中的 ${figs.length} 个图形（保留组件分组）。`
-    : `未选中图形，将导出当前帧全部 ${figs.length} 个图形。`;
+  $('#shareName').value = d.name || shareDefaultName();
+  $('#shareCategory').value = d.category || suggestShareCategory(figs);
+  $('#shareTeam').value = d.team || meta.teamName || '';
+  $('#shareSource').value = d.source || meta.source || '';
+  $('#shareDesc').value = d.desc || '';
+  $('#shareCount').textContent = shareDraft
+    ? `已解析 ${figs.length} 个图形；选择分类后保存到当前工程组件库。`
+    : (Model.s.selected.length
+      ? `将保存选中的 ${figs.length} 个图形（保留组件分组）。`
+      : `未选中图形，将保存当前帧全部 ${figs.length} 个图形。`);
   openModal('#modalShare');
   setTimeout(() => $('#shareName').focus(), 60);
 }
@@ -910,17 +916,38 @@ function makeShareComponent() {
   return RMU.buildComponentFile(name, figs, { category, team, source, desc });
 }
 function saveSharedPreset(comp) {
-  RMU.customPresets.save(comp.name, comp.figs, { category: comp.category, teamName: comp.team, source: comp.source, note: comp.desc });
+  const saved = Model.addProjectComponent({
+    name: comp.name,
+    category: comp.category,
+    teamName: comp.team,
+    source: comp.source,
+    note: comp.desc,
+    figs: comp.figs,
+  });
+  if (!saved) throw new Error('组件没有可用图形');
   renderPresets();
+  return saved;
 }
+function closeShare() {
+  shareDraft = null;
+  closeModal('#modalShare');
+}
+$('#shareSave')?.addEventListener('click', () => {
+  try {
+    const comp = makeShareComponent();
+    const saved = saveSharedPreset(comp);
+    closeShare();
+    toast(`组件「${saved.name}」已保存到当前工程「${saved.category}」分类`, 'info');
+  } catch (e) { toast('保存组件失败: ' + (e && e.message || e), 'error'); }
+});
 $('#btnShareComponent')?.addEventListener('click', openShareModal);
 $('#shareExport')?.addEventListener('click', () => {
   try {
     const comp = makeShareComponent();
     saveSharedPreset(comp);
     downloadText(JSON.stringify(comp, null, 2), RMU.componentFilename(comp.name), 'application/json');
-    closeModal('#modalShare');
-    toast(`组件「${comp.name}」已导出，并放入「${comp.category}」分类`, 'info');
+    closeShare();
+    toast(`组件「${comp.name}」已保存到工程「${comp.category}」分类，并下载文件`, 'info');
   } catch (e) { toast('导出组件失败: ' + (e && e.message || e), 'error'); }
 });
 $('#shareCopy')?.addEventListener('click', async () => {
@@ -928,9 +955,10 @@ $('#shareCopy')?.addEventListener('click', async () => {
     const comp = makeShareComponent();
     await navigator.clipboard.writeText(JSON.stringify(comp, null, 2));
     saveSharedPreset(comp);
-    toast('组件 JSON 已复制；可发给队友或提交到 shared/components', 'info');
+    toast(`组件「${comp.name}」已保存到工程「${comp.category}」分类，JSON 已复制`, 'info');
   } catch (e) { toast('复制失败: ' + (e && e.message || e), 'error'); }
 });
+$('#modalShare')?.addEventListener('click', e => { if (e.target.closest('[data-close]')) shareDraft = null; });
 $('#btnImportComponent')?.addEventListener('click', () => $('#componentFile').click());
 $('#componentFile')?.addEventListener('change', e => {
   const file = e.target.files[0];
@@ -938,11 +966,15 @@ $('#componentFile')?.addEventListener('change', e => {
   const reader = new FileReader();
   reader.onload = () => {
     try {
-      const obj = JSON.parse(reader.result);
-      const comp = RMU.parseComponent(obj);
-      RMU.customPresets.save(comp.name, comp.figs, { category: comp.category, teamName: comp.team, source: comp.source, note: comp.desc });
-      renderPresets();
-      toast(`已导入组件「${comp.name}」到「${comp.category || '趣味组件'}」分类`, 'info');
+      let comp;
+      if (/\.(c|h)$/i.test(file.name)) {
+        comp = RMU.importCComponent(reader.result, file.name);
+        toast(`已从 C 代码解析 ${comp.figs.length} 个图形，选择分类后保存`, 'info');
+      } else {
+        const obj = JSON.parse(reader.result);
+        comp = RMU.parseComponent(obj);
+      }
+      openShareModal(comp);
     } catch (err) {
       toast('导入组件失败: ' + (err && err.message || err), 'error');
     }
@@ -1032,11 +1064,31 @@ function initDrawControls() {
 function allPresetGroups() {
   const built = RMU.presetGroups();
   const groups = {};
+  /* 战队预设分类常驻，便于分享时直接放入 */
+  groups['战队预设'] = built['战队预设'] ? built['战队预设'].slice() : [];
   /* 战队整机/串口联动置顶, 其余内置分组保持原顺序 */
   for (const k of ['战队整机', '串口联动']) if (built[k]) groups[k] = built[k].slice();
   for (const k of Object.keys(built)) {
     if (groups[k]) continue;
     groups[k] = built[k].slice();
+  }
+  const projectComps = Array.isArray(Model.s.project.components) ? Model.s.project.components : [];
+  for (const c of projectComps) {
+    const teamName = String(c.teamName || '').trim();
+    const g = (RMU.normalizeComponentCategory && RMU.normalizeComponentCategory(c.category)) || '趣味组件';
+    const p = {
+      id: 'project:' + c.name,
+      name: c.name,
+      group: g,
+      desc: c.note || '当前工程组件库',
+      origin: teamName ? 'team' : 'custom',
+      team: teamName,
+      source: c.source || '',
+      params: [],
+      build: () => JSON.parse(JSON.stringify(c.figs)),
+      _project: true,
+    };
+    (groups[g] = groups[g] || []).push(p);
   }
   const shared = RMU.sharedComponents || [];
   for (const p of shared) {
@@ -1070,18 +1122,22 @@ function renderPresets() {
   box.innerHTML = '';
   const groups = allPresetGroups();
   if (!(RMU.sharedComponents || []).length) {
-    box.appendChild(el('p', 'shared-empty', '共享组件库为空 · 选中图形后用右上「分享组件」导出，提交到 shared/index.json 即可全站共享'));
+    box.appendChild(el('p', 'shared-empty', '公共共享库为空；分享组件会直接保存到当前工程，不需要 GitHub。公共库只是可选的社区分享'));
   }
   const customCount = RMU.customPresets.list().length;
   const sharedCount = (RMU.sharedComponents || []).length;
-  $('#presetCount').textContent = String(RMU.PRESETS.length + customCount + sharedCount);
-  let gi = 0;
+  const projectCount = Array.isArray(Model.s.project.components) ? Model.s.project.components.length : 0;
+  $('#presetCount').textContent = String(RMU.PRESETS.length + projectCount + customCount + sharedCount);
+  let gi = 0, opened = false;
   for (const g of Object.keys(groups)) {
     const det = document.createElement('details');
     det.className = 'preset-group';
-    if (gi === 0) det.open = true;
+    if (!opened && groups[g].length) { det.open = true; opened = true; }
     const sum = el('summary', 'preset-group-title', `<span>${g}</span><i>${groups[g].length}</i>`);
     det.appendChild(sum);
+    if (!groups[g].length) {
+      det.appendChild(el('p', 'tree-empty', g === '战队预设' ? '暂无战队预设 · 分享组件时选择「战队预设」即可加入' : '暂无组件'));
+    }
     groups[g].forEach((p) => {
       const item = el('button', 'preset-item');
       item.type = 'button';
@@ -1097,10 +1153,14 @@ function renderPresets() {
       /* 名字在上, 组件样子在下 */
       item.innerHTML = `<b>${tag}<span class="preset-name">${esc(p.name)}</span></b><span class="thumb-wrap"><canvas class="preset-thumb" width="216" height="66"></canvas></span>`;
       item.addEventListener('click', () => openPresetModal(p));
-      if (p._custom) {
+      if (p._project || p._custom) {
         item.addEventListener('contextmenu', async e => {
           e.preventDefault();
-          if (await confirmBox(`删除趣味组件「${p.name}」?`)) { RMU.customPresets.remove(p.name); renderPresets(); }
+          const where = p._project ? '当前工程组件库' : '趣味组件';
+          if (await confirmBox(`从${where}删除「${p.name}」?`)) {
+            if (p._project) Model.removeProjectComponent(p.name); else RMU.customPresets.remove(p.name);
+            renderPresets();
+          }
         });
       }
       det.appendChild(item);
@@ -1108,6 +1168,10 @@ function renderPresets() {
     });
     box.appendChild(det);
     gi++;
+  }
+  if (!opened) {
+    const first = box.querySelector('.preset-group');
+    if (first) first.open = true;
   }
 }
 let presetModalCtx = null;
@@ -2016,11 +2080,16 @@ $('#fileOpen').addEventListener('change', e => {
   const reader = new FileReader();
   reader.onload = () => {
     try {
-      const obj = JSON.parse(reader.result);
-      const p = obj.version === 2 && !obj.frames ? RMU.importRmui(obj) : obj;
-      if (!p.frames) throw new Error('缺少 frames 字段');
+      let p;
+      if (/\.(c|h)$/i.test(file.name)) {
+        p = RMU.importCProject(reader.result, file.name);
+      } else {
+        const obj = JSON.parse(reader.result);
+        p = obj.version === 2 && !obj.frames ? RMU.importRmui(obj) : obj;
+        if (!p.frames) throw new Error('缺少 frames 字段');
+      }
       const info = p._importInfo;
-      const base = file.name.replace(/\.(json|rmui)$/i, '');
+      const base = file.name.replace(/\.(json|rmui|c|h)$/i, '');
       const team = (p.meta && p.meta.teamName) || '';
       const rec = Model.importProject(p, team || base || '导入工程');
       View.fit();
@@ -2030,7 +2099,9 @@ $('#fileOpen').addEventListener('change', e => {
       renderMeta();
       const credit = (info && info.teamName) || team;
       const tail = credit ? ` · 来源 ${credit}` : '';
-      if (info && info.placeholders) {
+      if (info && info.fromC) {
+        toast(`已从 C 代码导入为新工程「${rec.name}」：${info.frames} 帧 / ${info.total} 图${tail}`, 'info');
+      } else if (info && info.placeholders) {
         toast(`已导入为新工程「${rec.name}」：${info.total} 个对象；${info.placeholders} 个缺少坐标，已按网格摆放${tail}`, 'info');
       } else if (info && info.renamed) {
         toast(`已导入为新工程「${rec.name}」：${info.total} 个对象，${info.renamed} 个协议名已生成唯一 3 字节${tail}`, 'info');
@@ -2038,7 +2109,7 @@ $('#fileOpen').addEventListener('change', e => {
         toast(`已导入为新工程「${rec.name}」${tail}`, 'info');
       }
     } catch (err) {
-      toast('载入失败: ' + err.message + '（支持本工具 .json 与南航 .rmui）', 'error');
+      toast('载入失败: ' + err.message + '（支持 .json / .rmui / 本工具生成的 .c）', 'error');
     }
   };
   reader.readAsText(file);
@@ -2607,6 +2678,8 @@ From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像�
 <p>选中图形 → 属性面板「动态绑定」启用信号与效果；可填「状态文本 / 状态颜色」映射（如 0:OFF, 1:ON）。工程树「动态逻辑」编辑信号波形/周期/范围、step 步值和固定注入值，保存后播放即可联动。</p>
 <p>波形：<b>sine</b> 正弦平滑往复(热量/功率)；<b>triangle</b> 三角线性升降(血量/电量)；<b>saw</b> 锯齿爬升后归零(充能/计时)；<b>square</b> 方波在最小/最大间硬切(开关)；<b>step</b> 步进按「步值」逐段切换(档位/状态机)。周期是一轮秒数，固定值用于模拟串口当前状态。</p>
 <p>工程树「C 代码」打开工程内编辑器：可改 <span class="mono-x">rm_ui.h / rm_ui.c / README / CMakeLists</span>，保存后导出优先使用工程内版本；「重新生成」按当前设计覆盖草稿。</p>
+<h3>C 代码反向导入 / 工程组件库</h3>
+<p>顶部「导入工程」支持本工具生成的 <span class="mono-x">rm_ui.c</span>，按帧恢复图形/文本/数值；组件库「导入组件」也支持 <span class="mono-x">.c</span>，解析后选择分类保存到当前工程。「分享组件」直接保存到当前工程组件库（含「战队预设」分类），随工程 .json 保存，不需要 GitHub；如要发给队友，再用「保存并下载」或「保存并复制」。</p>
 <p>C 代码默认「混合」模式：<span class="mono-x">init()</span> 发送全部对象；<span class="mono-x">update()</span> 只检查整数/浮点和已启用动态绑定的图形/文字，变化才发包。未绑定的静态标签和图形只发一次，例如 POWER: 常驻、35 动态刷新。注意前缀和数值要画成两个对象（文字 + 整数/浮点），协议不支持替换同一个字符串的局部内容。</p>
 <h3>快捷键</h3>
 <p><kbd>V</kbd> 选择 <kbd>L</kbd> 直线 <kbd>R</kbd> 矩形 <kbd>C</kbd> 圆 <kbd>E</kbd> 椭圆 <kbd>A</kbd> 弧 <kbd>T</kbd> 字符 <kbd>I</kbd> 整数 <kbd>F</kbd> 浮点 ·

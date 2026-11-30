@@ -22,7 +22,7 @@ const num = (v, lo, hi, d = 0) => {
 function text(v, max) { return String(v == null ? '' : v).replace(/[\r\n]+/g, ' ').trim().slice(0, max); }
 
 /* 组件分类与内置组件库分组保持一致 */
-const CATEGORIES = ['准星/瞄具', '发射机构', '热量管理', '底盘与能量', '血量与增益', '指示灯组', '比赛信息', '场地交互', '信息面板', '基础图形', '趣味组件'];
+const CATEGORIES = ['战队预设', '准星/瞄具', '发射机构', '热量管理', '底盘与能量', '血量与增益', '指示灯组', '比赛信息', '场地交互', '信息面板', '基础图形', '趣味组件'];
 function category(v) {
   const s = text(v, 40);
   return CATEGORIES.includes(s) ? s : '';

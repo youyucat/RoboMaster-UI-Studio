@@ -96,6 +96,21 @@ const Model = {
       note: String(m.note || '').trim().slice(0, 240),
     };
     if (RMU.Dynamic) p.dynamic = RMU.Dynamic.normalize(p.dynamic);
+    if (!Array.isArray(p.components)) p.components = [];
+    p.components = p.components.slice(0, 60).map((c, i) => {
+      if (!c || typeof c !== 'object') return null;
+      const figs = RMU.sanitizeComponentFigures ? RMU.sanitizeComponentFigures(c.figs) : [];
+      if (!figs.length) return null;
+      return {
+        name: String(c.name || ('组件 ' + (i + 1))).trim().slice(0, 40) || ('组件 ' + (i + 1)),
+        category: (RMU.normalizeComponentCategory && RMU.normalizeComponentCategory(c.category)) || '趣味组件',
+        teamName: String(c.teamName || c.team || '').trim().slice(0, 60),
+        source: String(c.source || '').trim().slice(0, 160),
+        note: String(c.note || c.desc || '').trim().slice(0, 240),
+        figs,
+        at: Number(c.at) || Date.now(),
+      };
+    }).filter(Boolean);
     delete p.team; /* 旧工程的红蓝方字段已废弃 */
     if (p.robotSeason !== 2027) {
       /* 2026 → 2027: 英雄/工程合并为重装; 飞镖/雷达编号前移 */
@@ -219,6 +234,37 @@ const Model = {
     };
     this.scheduleSave();
     this.emit({ meta: true });
+  },
+  addProjectComponent(comp) {
+    if (!comp) return null;
+    const figs = RMU.sanitizeComponentFigures ? RMU.sanitizeComponentFigures(comp.figs) : [];
+    if (!figs.length) return null;
+    const item = {
+      name: String(comp.name || '我的组件').trim().slice(0, 40) || '我的组件',
+      category: (RMU.normalizeComponentCategory && RMU.normalizeComponentCategory(comp.category)) || '趣味组件',
+      teamName: String(comp.teamName || comp.team || '').trim().slice(0, 60),
+      source: String(comp.source || '').trim().slice(0, 160),
+      note: String(comp.note || comp.desc || '').trim().slice(0, 240),
+      figs: JSON.parse(JSON.stringify(figs)),
+      at: Date.now(),
+    };
+    this.pushHistory();
+    const list = Array.isArray(this.s.project.components) ? this.s.project.components.slice() : [];
+    const idx = list.findIndex(c => c.name === item.name);
+    if (idx >= 0) list[idx] = item; else list.push(item);
+    this.s.project.components = list.slice(-60);
+    this.scheduleSave();
+    this.emit({ changed: true, structure: true, meta: true });
+    return item;
+  },
+  removeProjectComponent(name) {
+    const list = Array.isArray(this.s.project.components) ? this.s.project.components : [];
+    if (!list.some(c => c.name === name)) return false;
+    this.pushHistory();
+    this.s.project.components = list.filter(c => c.name !== name);
+    this.scheduleSave();
+    this.emit({ changed: true, structure: true, meta: true });
+    return true;
   },
 
   /* ---- 帧操作 ---- */

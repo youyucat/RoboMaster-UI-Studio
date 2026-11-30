@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130br">
+<link rel="stylesheet" href="css/style.css?v=20261130bu">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -69,7 +69,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="actionbar">
   <button class="tool-action" id="btnNewProject" title="新建工程 (Ctrl+N)">新建</button>
-  <button class="tool-action" id="btnOpen" title="导入 .json / .rmui 为新工程 (Ctrl+O)">导入工程</button>
+  <button class="tool-action" id="btnOpen" title="导入 .json / .rmui / rm_ui.c 为新工程 (Ctrl+O)">导入工程</button>
   <button class="tool-action" id="btnSaveNow" title="立即保存到浏览器 (Ctrl+S)">保存</button>
   <div class="menu" id="exportMenu">
     <button class="tool-action" id="btnExport" aria-haspopup="true" aria-expanded="false">导出 ▾</button>
@@ -101,8 +101,8 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   <button class="tool-action" id="btnBgFile" title="替换背景截图">换背景</button>
   <input type="file" id="bgFile" accept="image/*" hidden>
   <span class="actionbar-hint">空格平移 · 滚轮缩放 · Ctrl/Shift 多选</span>
-  <input type="file" id="fileOpen" accept=".json,.rmui" hidden>
-  <input type="file" id="componentFile" accept=".json,.rmuic,.rmuic.json" hidden>
+  <input type="file" id="fileOpen" accept=".json,.rmui,.c,.h" hidden>
+  <input type="file" id="componentFile" accept=".json,.rmuic,.rmuic.json,.c,.h" hidden>
 </div>
 
 <main class="workspace">
@@ -185,8 +185,8 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
       <div class="tree-head">
         <h2 class="tree-title">组件 <span class="tree-count" id="presetCount"></span></h2>
         <div class="tree-actions">
-          <button class="tree-btn" id="btnImportComponent" title="导入 .rmuic.json 组件到组件库">导入组件</button>
-          <button class="tree-btn" id="btnShareComponent" title="导出选中图形为共享组件">分享组件</button>
+          <button class="tree-btn" id="btnImportComponent" title="导入 .rmuic.json 或 rm_ui.c 到组件库">导入组件</button>
+          <button class="tree-btn" id="btnShareComponent" title="保存选中图形到当前工程组件库">分享组件</button>
         </div>
       </div>
       <button type="button" class="preset-source" id="presetSource" hidden></button>
@@ -368,21 +368,22 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 <div class="modal-backdrop" id="modalShare" hidden>
   <div class="modal modal-credit" role="dialog" aria-modal="true" aria-label="分享组件">
     <header class="modal-head">
-      <h2>分享组件到组件库</h2>
+      <h2>保存 / 分享组件</h2>
       <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
     </header>
     <div class="modal-body">
-      <p class="serial-hint" id="shareCount">将导出当前选中图形；没有选中时导出整个当前帧。文件可被他人导入本工具，也可提交到公共共享库。</p>
+      <p class="serial-hint" id="shareCount">选中图形或导入组件后，在这里选择分类并保存。保存后立即进入当前工程的组件库，不需要提交 GitHub。</p>
       <label class="field"><span>组件名</span><input type="text" id="shareName" maxlength="40" placeholder="例如：自瞄锁定框"></label>
       <label class="field"><span>分类</span><select class="select" id="shareCategory"></select></label>
       <label class="field"><span>战队 / 作者</span><input type="text" id="shareTeam" maxlength="60" placeholder="例如：金陵科技学院CR战队"></label>
       <label class="field"><span>来源</span><input type="text" id="shareSource" maxlength="160" placeholder="原创 / 复刻工程 / 设计者 ID"></label>
       <label class="field field-top"><span>说明</span><textarea id="shareDesc" maxlength="240" rows="2" placeholder="组件用途、数据来源"></textarea></label>
-      <p class="serial-hint">公共共享库使用本仓库 <span class="mono-x">shared/index.json</span>：把导出的 .rmuic.json 放进 <span class="mono-x">shared/components/</span> 并提交 index 条目即可让所有访问者看到（GitHub PR）。</p>
+      <p class="serial-hint">保存会写入当前工程（随工程 .json 一起保存）。需要发给队友时，可再点「保存并下载」或「保存并复制」，对方用「导入组件」即可；公共共享库只是可选项。</p>
       <div class="modal-actions">
         <button class="btn" data-close>取消</button>
-        <button class="btn" id="shareCopy">复制 JSON</button>
-        <button class="btn btn-primary" id="shareExport">下载组件文件</button>
+        <button class="btn" id="shareCopy">保存并复制</button>
+        <button class="btn" id="shareExport">保存并下载</button>
+        <button class="btn btn-primary" id="shareSave">保存到组件库</button>
       </div>
     </div>
   </div>
@@ -461,15 +462,16 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130br"></script>
-<script src="js/dynamic.js?v=20261130br"></script>
-<script src="js/codegen.js?v=20261130br"></script>
-<script src="js/projects.js?v=20261130br"></script>
-<script src="js/model.js?v=20261130br"></script>
-<script src="js/view.js?v=20261130br"></script>
-<script src="js/presets.js?v=20261130br"></script>
-<script src="js/shared.js?v=20261130br"></script>
-<script src="js/main.js?v=20261130br"></script>
-<script src="js/serial.js?v=20261130br"></script>
+<script src="js/protocol.js?v=20261130bu"></script>
+<script src="js/dynamic.js?v=20261130bu"></script>
+<script src="js/codegen.js?v=20261130bu"></script>
+<script src="js/projects.js?v=20261130bu"></script>
+<script src="js/model.js?v=20261130bu"></script>
+<script src="js/view.js?v=20261130bu"></script>
+<script src="js/presets.js?v=20261130bu"></script>
+<script src="js/shared.js?v=20261130bu"></script>
+<script src="js/cimport.js?v=20261130bu"></script>
+<script src="js/main.js?v=20261130bu"></script>
+<script src="js/serial.js?v=20261130bu"></script>
 </body>
 </html>

@@ -10,6 +10,7 @@ require('../js/protocol.js');
 require('../js/dynamic.js');
 require('../js/presets.js');
 require('../js/shared.js');
+require('../js/cimport.js');
 require('../js/codegen.js');
 require('../js/serial.js');
 
@@ -175,6 +176,38 @@ test('codegen: 混合模式静态/动态分组, 默认即混合', () => {
   assert.ok(md.includes('| default | 5 | 3 | 1 | 0 |'), '静态/动态分组统计不正确');
 });
 
+test('cimport: rm_ui.c 反向恢复帧/图形/文本/数值', () => {
+  const p = RMU.emptyProject();
+  p.frames.test = [
+    { name: 'A01', type: 'round', x: 10, y: 20, r: 30, width: 4, color: 'green', layer: 1 },
+    { name: 'A02', type: 'text', x: 100, y: 200, fontSize: 20, text: 'POWER:', width: 2, color: 'white', layer: 0 },
+    { name: 'A03', type: 'int', x: 300, y: 400, fontSize: 18, value: 35, width: 2, color: 'pink', layer: 0 },
+    { name: 'A04', type: 'arc', x: 50, y: 60, rx: 70, ry: 80, a0: 10, a1: 120, width: 3, color: 'cyan', layer: 2 },
+    { name: 'A05', type: 'float', x: 500, y: 600, fontSize: 16, value: -1.234, width: 1, color: 'orange', layer: 3 },
+    { name: 'A06', type: 'line', x: 1, y: 2, x2: 300, y2: 400, width: 2, color: 'main', layer: 0 },
+  ];
+  for (const mode of ['mixed', 'static', 'dynamic']) {
+    const c = RMU.generateC(p, { mode }).files['rm_ui.c'];
+    const q = RMU.importCProject(c, 'rm_ui.c');
+    assert.ok(q.frames.test, mode + ' frame missing');
+    const f = q.frames.test;
+    assert.strictEqual(f.length, 6);
+    assert.deepStrictEqual(f.map(x => x.type), ['round', 'text', 'int', 'arc', 'float', 'line']);
+    assert.strictEqual(f[0].r, 30);
+    assert.strictEqual(f[1].text, 'POWER:');
+    assert.strictEqual(f[2].value, 35);
+    assert.deepStrictEqual([f[3].a0, f[3].a1, f[3].rx, f[3].ry], [10, 120, 70, 80]);
+    assert.strictEqual(f[4].value, -1.234);
+    assert.deepStrictEqual([f[5].x2, f[5].y2], [300, 400]);
+    assert.strictEqual(f[0].color, 'green');
+    assert.strictEqual(f[0].layer, 1);
+    const comp = RMU.importCComponent(c, 'my-comp.c');
+    assert.strictEqual(comp.figs.length, 6);
+    assert.strictEqual(comp.name, 'my-comp');
+    assert.strictEqual(comp.category, '趣味组件');
+  }
+});
+
 test('presets: 摩擦轮开关灯带 0/1 信号与状态颜色映射', () => {
   const p = RMU.PRESETS.find(x => x.id === 'friction-switch');
   assert.ok(p, 'friction-switch preset missing');
@@ -192,6 +225,7 @@ test('presets: 摩擦轮开关灯带 0/1 信号与状态颜色映射', () => {
 
 test('shared: 组件分类写入/读取与非法分类回退', () => {
   assert.ok(RMU.COMPONENT_CATEGORIES.includes('指示灯组'));
+  assert.ok(RMU.COMPONENT_CATEGORIES.includes('战队预设'));
   assert.strictEqual(RMU.normalizeComponentCategory('指示灯组'), '指示灯组');
   assert.strictEqual(RMU.normalizeComponentCategory('不存在的分类'), '');
   const comp = RMU.buildComponentFile('分类测试', [
