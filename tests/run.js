@@ -89,6 +89,9 @@ test('dynamic: step 信号 + 文本/颜色映射 + 固定注入', () => {
   assert.strictEqual(RMU.Dynamic.apply(f, p, 0).text, 'OFF');
   assert.strictEqual(RMU.Dynamic.apply(f, p, 3).text, 'AUTO');
   assert.strictEqual(RMU.Dynamic.apply(f, p, 3).color, 'cyan');
+  const st = Object.assign({}, f, { dyn: Object.assign({}, f.dyn, { effect: 'state' }) });
+  assert.strictEqual(RMU.Dynamic.apply(st, p, 0).text, 'OFF');
+  assert.strictEqual(RMU.Dynamic.apply(st, p, 3).color, 'cyan');
   const a = { name: 'A01', type: 'round', x: 0, y: 0, r: 10, width: 2, color: 'white', layer: 0,
     dyn: { enabled: true, signal: 'aim', effect: 'color', min: 0, max: 1, colorMap: { 0: 'white', 1: 'green' } } };
   assert.strictEqual(RMU.Dynamic.apply(a, p, 3).color, 'green');

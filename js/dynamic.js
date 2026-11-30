@@ -31,6 +31,7 @@ const EFFECTS = [
   { key: 'width', label: '线宽' },
   { key: 'fontSize', label: '字号' },
   { key: 'text', label: '文本数值' },
+  { key: 'state', label: '状态切换（文本/颜色）' },
   { key: 'color', label: '颜色档位' },
 ];
 
@@ -170,6 +171,15 @@ function apply(f, project, t) {
       const colors = Array.isArray(d.colors) && d.colors.length ? d.colors : ['green', 'yellow', 'red'];
       const idx = n < 1 / 3 ? 0 : n < 2 / 3 ? 1 : 2;
       out.color = colors[idx] || 'main';
+    }
+    return out;
+  }
+  if (d.effect === 'state') {
+    if (out.type === 'text' && d.textMap && typeof d.textMap[key] === 'string') out.text = d.textMap[key];
+    if (d.colorMap && typeof d.colorMap[key] === 'string') out.color = d.colorMap[key];
+    else if (out.type !== 'text') {
+      const colors = Array.isArray(d.colors) && d.colors.length ? d.colors : ['green', 'yellow', 'red'];
+      out.color = colors[n < 1 / 3 ? 0 : n < 2 / 3 ? 1 : 2] || 'main';
     }
     return out;
   }

@@ -1340,7 +1340,7 @@ function buildDynSection(f) {
   effRow.appendChild(effSel);
   details.appendChild(effRow);
 
-  if (d.effect === 'text') {
+  if (d.effect === 'text' || d.effect === 'state') {
     const mapRow = el('div', 'field');
     mapRow.appendChild(el('span', null, '状态文本'));
     const mapIn = el('input');
@@ -1352,7 +1352,7 @@ function buildDynSection(f) {
     mapRow.appendChild(mapIn);
     details.appendChild(mapRow);
   }
-  if (d.effect === 'text' || d.effect === 'color') {
+  if (d.effect === 'text' || d.effect === 'state' || d.effect === 'color') {
     const cRow = el('div', 'field');
     cRow.appendChild(el('span', null, '状态颜色'));
     const cIn = el('input');
@@ -1376,11 +1376,13 @@ function buildDynSection(f) {
   range.append(minIn, maxIn);
   details.appendChild(range);
 
-  const hint = el('p', 'prop-placeholder dyn-hint', d.effect === 'text'
-    ? '文本效果按信号实时数值显示；最小/最大不参与文本格式化。'
-    : d.effect === 'color'
-      ? '颜色按信号低/中/高三档切换（绿/黄/红）。'
-      : '播放时把该属性从最小值连续映射到最大值。');
+  const hint = el('p', 'prop-placeholder dyn-hint', d.effect === 'state'
+    ? '按信号值切换状态文本/颜色，不做连续插值。'
+    : d.effect === 'text'
+      ? '文本效果按信号实时数值显示；最小/最大不参与文本格式化。'
+      : d.effect === 'color'
+        ? '颜色按信号低/中/高三档切换（绿/黄/红）。'
+        : '播放时把该属性从最小值连续映射到最大值。');
   details.appendChild(hint);
   const btn = el('button', 'btn btn-sm', '编辑项目动态逻辑…');
   btn.type = 'button';
