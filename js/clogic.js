@@ -189,9 +189,67 @@ const LABELS = {
   friction_mode: '摩擦轮模式', lid_mode: '弹舱盖',
 };
 
-function parse(src, macros) {
+
+function parseSwitchFields(src, macros) {
+  const fields = [];
+  const switchRe = /switch\s*\(([^)]+)\)\s*\{/g;
+  let sm;
+  while ((sm = switchRe.exec(src))) {
+    const open = src.indexOf('{', sm.index);
+    const end = matchingBrace(src, open);
+    if (end < 0) continue;
+    const switchExpr = sm[1].trim();
+    const fm = switchExpr.match(/(?:->|\.)\s*(\w+)\s*$/) || switchExpr.match(/\b(\w+)\s*$/);
+    const field = fm ? fm[1] : '';
+    if (!field) continue;
+    const body = src.slice(open + 1, end);
+    const options = [];
+    const caseRe = /case\s+([^:]+):\s*([\s\S]*?)(?=case\s+[^:]+:|default\s*:|$)/g;
+    let cm;
+    while ((cm = caseRe.exec(body))) {
+      const value = cm[1].trim();
+      const block = cm[2];
+      const vars = {}, status = {};
+      for (const v of block.matchAll(/(?:const\s+)?(?:char\s*\*|uint32_t|int32_t|int|bool)\s*(\w+)\s*=\s*([^;]+);/g)) vars[v[1]] = v[2].trim();
+      for (const st of block.matchAll(/referee_ui_status_text\s*\(\s*(\w+)\s*,\s*([^;]+)\)\s*;/g)) status[st[1]] = st[2].trim();
+      for (const c of [...block.matchAll(/\b([A-Za-z_]\w*_draw)\s*\(/g)]) {
+        const fn = c[1].toLowerCase();
+        const open2 = block.indexOf('(', c.index);
+        const end2 = matchingParen(block, open2);
+        if (end2 < 0) continue;
+        const args = splitArgs(block.slice(open2 + 1, end2));
+        const target = unquote(args[1]);
+        if (!target || !/^[\x20-\x7e]{1,3}$/.test(target)) continue;
+        if (!(fn.includes('char') || fn.includes('text') || fn.includes('string'))) continue;
+        let fmt = String(args[9] || '').trim();
+        if (/^"[^"]*%[sdif][^"]*"$/.test(fmt) && args[10]) {
+          const v = args[10].trim();
+          fmt = status[v] || vars[v] || '';
+        } else if (Object.prototype.hasOwnProperty.call(vars, fmt)) fmt = vars[fmt];
+        const text = unquote(fmt);
+        if (!text || text.includes('%')) continue;
+        const colorArg = String(args[4] || '').trim();
+        const colorExpr = Object.prototype.hasOwnProperty.call(vars, colorArg) ? vars[colorArg] : colorArg;
+        const cv = evalC(colorExpr, {}, vars, macros, 0);
+        let color = null;
+        if (typeof cv === 'number' || /^\d+$/.test(String(cv))) color = COLORS[Number(cv)] || null;
+        else if (COLORS.includes(String(cv))) color = String(cv);
+        options.push({ value, text, color, target });
+      }
+    }
+    for (const target of [...new Set(options.map(o => o.target))]) {
+      const opts = options.filter(o => o.target === target);
+      const uniq = [];
+      for (const o of opts) if (!uniq.some(x => x.text === o.text && x.color === o.color)) uniq.push(o);
+      if (uniq.length < 2) continue;
+      fields.push({ key: field, label: LABELS[field] || field, target, options: uniq });
+    }
+  }
+  return fields;
+}
+
+function parse(src, macros, statesMap) {
   const body = extractFunction(src, 'referee_ui_redraw_item');
-  if (!body) return { fields: [] };
   const fields = [];
   const seenTargets = new Set();
   const blocks = [...body.matchAll(/case\s+([\d,\s]+):\s*([\s\S]*?)(?=case\s+[\d,\s]+:|default\s*:|$)/g)];
@@ -258,6 +316,23 @@ function parse(src, macros) {
       }
       fields.push({ key: field, label: LABELS[field] || field, target, options });
       seenTargets.add(target);
+    }
+  }
+  const switchFields = parseSwitchFields(src, macros);
+  const covered = new Set(fields.map(f => f.target));
+  for (const f of switchFields) if (!covered.has(f.target)) { fields.push(f); covered.add(f.target); }
+  if (statesMap) {
+    for (const [target, rec] of statesMap) {
+      if (covered.has(target) || !rec.states || rec.states.length < 2) continue;
+      const uniq = [];
+      for (const st of rec.states) if (!uniq.some(x => x.text === st.text && x.color === st.color)) uniq.push(st);
+      if (uniq.length < 2) continue;
+      fields.push({
+        key: 'manual_' + target.replace(/[^A-Za-z0-9_]/g, '_'),
+        label: target + ' 状态',
+        target,
+        options: uniq.map(st => ({ value: st.text, text: st.text, color: st.color })),
+      });
     }
   }
   return { fields };

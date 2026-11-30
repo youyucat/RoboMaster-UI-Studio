@@ -12,7 +12,7 @@
 node tests/run.js
 ```
 
-结果：**19/19 通过**
+结果：**20/20 通过**
 
 | 用例 | 结果 |
 |---|---|
@@ -34,6 +34,7 @@ node tests/run.js
 | referee_ui_*_draw 调用风格（RM-JIT-RC） | PASS |
 | C 导入 Change 状态生成动态文本/颜色绑定 | PASS |
 | referee_ui_redraw_item 字段状态映射（spin_mode） | PASS |
+| 其他工程 switch/case 状态生成控制项 | PASS |
 | 指定初始化与原始 0x0301 字节数组解析 | PASS |
 | `.bin` 帧长与串口帧一致 | PASS |
 

@@ -547,7 +547,7 @@ function parseCallProject(text, filename) {
   p.cur = 'default';
   p.components = [];
   p.robotSeason = 2027;
-  const cLogic = RMU.parseCLogic ? RMU.parseCLogic(src, macros) : { fields: [] };
+  const cLogic = RMU.parseCLogic ? RMU.parseCLogic(src, macros, statesMap) : { fields: [] };
   if (cLogic.fields && cLogic.fields.length) RMU.applyCLogic(p, cLogic);
   else attachImportedDynamics(p, statesMap);
   withoutReferenceBg(p);

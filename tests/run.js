@@ -298,6 +298,7 @@ void referee_ui_refresh(void) {
   assert.strictEqual(figs[1].name, 'sd0');
   assert.strictEqual(figs[1].text, 'OFF');
   assert.ok(figs[1].dyn && figs[1].dyn.enabled, '动态状态未绑定');
+  delete p.dynamic.overrides[figs[1].dyn.signal];
   const a = RMU.Dynamic.apply(figs[1], p, 0).text;
   const b = RMU.Dynamic.apply(figs[1], p, 2).text;
   assert.notStrictEqual(a, b);
@@ -331,6 +332,26 @@ void referee_ui_redraw_item(uint8_t idx) {
   RMU.applyCLogic(p, logic);
   assert.strictEqual(p.dynamic.signals.find(s => s.id === 'cimp_spin_mode').steps.length, 3);
   assert.strictEqual(p.frames.default[0].dyn.signal, 'cimp_spin_mode');
+});
+
+test('cimport: 其他工程的 switch 状态也能生成控制项', () => {
+  const c = `
+void referee_my_ui_init(void) {
+  referee_ui_char_draw(&txt, "sd0", 1, 8, UI_Color_White, 15, 2, 240, 750, "OFF");
+}
+void referee_ui_task(void) {
+  switch (robot->chassis_mode) {
+  case CHASSIS_ZERO:
+    referee_ui_char_draw(&txt, "sd0", 2, 8, UI_Color_White, 15, 2, 240, 750, "ZERO"); break;
+  case CHASSIS_ROTATE:
+    referee_ui_char_draw(&txt, "sd0", 2, 8, UI_Color_Green, 15, 2, 240, 750, "ROTATE"); break;
+  }
+}`;
+  const p = RMU.importCProject(c, 'switch.c');
+  assert.strictEqual(p.cLogic.fields.length, 1);
+  assert.strictEqual(p.cLogic.fields[0].key, 'chassis_mode');
+  assert.deepStrictEqual(p.cLogic.fields[0].options.map(o => o.text), ['ZERO', 'ROTATE']);
+  assert.strictEqual(p.dynamic.signals.find(s => s.id === 'cimp_chassis_mode').steps.length, 2);
 });
 
 test('shared: 组件分类写入/读取与非法分类回退', () => {
