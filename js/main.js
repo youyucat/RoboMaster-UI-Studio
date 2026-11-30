@@ -1306,7 +1306,8 @@ function buildDynSection(f) {
   const d = RMU.Dynamic.normalizeDyn(f, Model.s.project) || defaultDynFor(f);
   const details = el('details', 'prop-section dyn-section');
   details.open = true;
-  const sum = el('summary', 'dyn-summary', `动态绑定 <span class="panel-sub">${d.enabled ? 'ON' : 'OFF'}</span>`);
+  const cgDynamic = f.type === 'int' || f.type === 'float' || d.enabled;
+  const sum = el('summary', 'dyn-summary', `动态绑定 <span class="panel-sub">${d.enabled ? 'ON' : 'OFF'}</span> <span class="panel-sub dyn-cg" title="混合 C 代码: 动态对象在 update 变化时发送; 静态对象只在 init/remove 发送">C:${cgDynamic ? '动态' : '静态'}</span>`);
   details.appendChild(sum);
   const update = patch => {
     const next = Object.assign({}, f.dyn || d, patch);
@@ -1747,6 +1748,9 @@ function diagnosticsText(list) {
 }
 /* ============ 工程内 C 代码编辑器 ============ */
 let cDraft = null;
+const CODE_MODES = ['mixed', 'dynamic', 'static'];
+function codeModeLabel(mode) { return mode === 'mixed' ? '混合' : mode === 'dynamic' ? '动态' : '静态'; }
+function normalizeCodeMode(mode) { return CODE_MODES.includes(mode) ? mode : 'mixed'; }
 function generateCodeFiles(mode) {
   const r = RMU.generateC(Model.s.project, { mode });
   const files = Object.assign({}, r.files);
@@ -1780,7 +1784,7 @@ function syncCProjectInput() {
 }
 function renderCProject() {
   if (!cDraft) return;
-  $('#cProjectMode').textContent = cDraft.mode === 'dynamic' ? '动态' : '静态';
+  $('#cProjectMode').textContent = codeModeLabel(cDraft.mode);
   $('#cProjectModeSel').value = cDraft.mode;
   renderCProjectTabs();
   $('#cProjectArea').value = cDraft.files[cDraft.active] || '';
@@ -1792,7 +1796,7 @@ function renderCProject() {
 }
 function openCProjectEditor() {
   const p = Model.s.project;
-  const mode = p.codeMode === 'dynamic' ? 'dynamic' : 'static';
+  const mode = normalizeCodeMode(p.codeMode);
   const saved = p.codeFiles && p.codeFiles[mode];
   const files = saved ? JSON.parse(JSON.stringify(saved)) : generateCodeFiles(mode);
   cDraft = { mode, files: Object.assign({ 'rm_ui.h': '', 'rm_ui.c': '', 'README.md': '', 'CMakeLists.txt': '' }, files), active: 'rm_ui.c', dirty: false };
@@ -1812,7 +1816,7 @@ function saveCProject() {
   cDraft.dirty = false;
   renderCProject();
   renderProjects();
-  toast(`C 代码已保存到工程（${cDraft.mode === 'dynamic' ? '动态' : '静态'}）`, 'info');
+  toast(`C 代码已保存到工程（${codeModeLabel(cDraft.mode)}）`, 'info');
 }
 $('#cProjectSave')?.addEventListener('click', saveCProject);
 $('#cProjectDownload')?.addEventListener('click', () => {
@@ -1832,7 +1836,7 @@ $('#cProjectRegen')?.addEventListener('click', async () => {
 $('#cProjectModeSel')?.addEventListener('change', e => {
   if (!cDraft) return;
   syncCProjectInput();
-  const mode = e.target.value === 'dynamic' ? 'dynamic' : 'static';
+  const mode = normalizeCodeMode(e.target.value);
   cDraft.mode = mode;
   const saved = Model.s.project.codeFiles && Model.s.project.codeFiles[mode];
   cDraft.files = saved ? JSON.parse(JSON.stringify(saved)) : generateCodeFiles(mode);
@@ -1864,7 +1868,7 @@ function exportGeneratedC(mode) {
   hideExportMenu();
   const custom = Model.s.project.codeFiles && Model.s.project.codeFiles[mode];
   if (custom) {
-    showCodeFiles(`工程内 C 代码 · ${mode === 'dynamic' ? '动态' : '静态'} — 直接导出`, JSON.parse(JSON.stringify(custom)), 'rm_ui.c');
+    showCodeFiles(`工程内 C 代码 · ${codeModeLabel(mode)} — 直接导出`, JSON.parse(JSON.stringify(custom)), 'rm_ui.c');
     toast('使用工程内保存的自定义 C 代码；设计变更后请重新生成', 'info');
     return;
   }
@@ -1873,7 +1877,7 @@ function exportGeneratedC(mode) {
   const warns = r.diagnostics.length - errors.length;
   const files = Object.assign({}, r.files);
   if (r.diagnostics.length) files['诊断.txt'] = diagnosticsText(r.diagnostics);
-  const label = mode === 'dynamic' ? '动态' : '静态';
+  const label = codeModeLabel(mode);
   showCodeFiles(
     `下位机 C 代码 · ${label} — ${errors.length ? errors.length + ' 个错误' : '生成成功'}`,
     files,
@@ -1898,6 +1902,7 @@ $('#btnDownloadCode').addEventListener('click', () => {
   downloadText($('#codeArea').textContent, $('#modalCode').dataset.filename || 'output.txt');
   toast('已开始下载');
 });
+$('#btnExportCMixed').addEventListener('click', () => exportGeneratedC('mixed'));
 $('#btnExportCStatic').addEventListener('click', () => exportGeneratedC('static'));
 $('#btnExportCDynamic').addEventListener('click', () => exportGeneratedC('dynamic'));
 $('#btnExportBin').addEventListener('click', () => {
@@ -2519,6 +2524,7 @@ From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像�
 <p>选中图形 → 属性面板「动态绑定」启用信号与效果；可填「状态文本 / 状态颜色」映射（如 0:OFF, 1:ON）。工程树「动态逻辑」编辑信号波形/周期/范围、step 步值和固定注入值，保存后播放即可联动。</p>
 <p>波形：<b>sine</b> 正弦平滑往复(热量/功率)；<b>triangle</b> 三角线性升降(血量/电量)；<b>saw</b> 锯齿爬升后归零(充能/计时)；<b>square</b> 方波在最小/最大间硬切(开关)；<b>step</b> 步进按「步值」逐段切换(档位/状态机)。周期是一轮秒数，固定值用于模拟串口当前状态。</p>
 <p>工程树「C 代码」打开工程内编辑器：可改 <span class="mono-x">rm_ui.h / rm_ui.c / README / CMakeLists</span>，保存后导出优先使用工程内版本；「重新生成」按当前设计覆盖草稿。</p>
+<p>C 代码默认「混合」模式：<span class="mono-x">init()</span> 发送全部对象；<span class="mono-x">update()</span> 只检查整数/浮点和已启用动态绑定的图形/文字，变化才发包。未绑定的静态标签和图形只发一次，例如 POWER: 常驻、35 动态刷新。注意前缀和数值要画成两个对象（文字 + 整数/浮点），协议不支持替换同一个字符串的局部内容。</p>
 <h3>快捷键</h3>
 <p><kbd>V</kbd> 选择 <kbd>L</kbd> 直线 <kbd>R</kbd> 矩形 <kbd>C</kbd> 圆 <kbd>E</kbd> 椭圆 <kbd>A</kbd> 弧 <kbd>T</kbd> 字符 <kbd>I</kbd> 整数 <kbd>F</kbd> 浮点 ·
 <kbd>Del</kbd> 删除 · <kbd>Ctrl+Z/Y</kbd> 撤销重做 · <kbd>Ctrl+C/V/D</kbd> 复制/粘贴/副本 · 方向键微调(Shift×10) ·

@@ -1,9 +1,10 @@
 /* ============================================================
- * RM-JIT-UI / codegen.js —— 静态/动态 C 代码生成器
+ * RM-JIT-UI / codegen.js —— 混合/静态/动态 C 代码生成器
  *
  * 目标: 比南航 RM_UI_Generator 更严格、更一致、更可移植:
  *  - 静态模式: init/update/remove 整组发送, 适合手动刷新
  *  - 动态模式: 自动 diff + 7/5/2/1 拆包, 适合周期刷新
+ *  - 混合模式(推荐): init 发全部, update 只 diff 数字/已绑定对象; 静态图形与标签只发一次
  *  - 多 Frame 均可用(不依赖 frame 名为 g/default)
  *  - 文本按字节数组生成, 不使用 strcpy, 30 字节安全
  *  - 生成的 figure_name 与本工具 .bin/Web Serial 完全一致(ASCII name)
@@ -86,11 +87,24 @@ function fieldBits(f) {
   };
 }
 
+/* 混合模式: 数字默认动态; 文字/图形只有在属性面板启用动态绑定时才动态 */
+function isRuntimeDynamic(f) {
+  if (!f) return false;
+  if (f.type === 'int' || f.type === 'float') return true;
+  return !!(f.dyn && f.dyn.enabled);
+}
+
+function modeLabel(mode) {
+  if (mode === 'mixed') return '混合(静态+动态)';
+  if (mode === 'dynamic') return '动态(自动 diff + 拆包)';
+  return '静态(手动 update/remove)';
+}
+
 function addDiag(list, level, message, where) {
   list.push({ level, message, where: where || '' });
 }
 
-function validateProject(project) {
+function validateProject(project, mode) {
   const diags = [];
   const frames = Object.keys(project.frames || {});
   if (!frames.length) addDiag(diags, 'error', '工程没有 Frame', 'project');
@@ -143,11 +157,16 @@ function validateProject(project) {
       }
     }
 
-    /* 带宽预算: 一帧全部 add 包 × 30Hz */
-    const packets = RMU.frameToPackets(figs, project.robotId || 1);
-    const bytes = packets.reduce((a, p) => a + 15 + p.payload.length, 0);
-    if (bytes * L.fps > L.bytesPerSec) {
-      addDiag(diags, 'warn', `本帧约 ${bytes}B, 30Hz 需 ${bytes * L.fps}B/s, 超过 ${L.bytesPerSec}B/s 预算`, where);
+    /* 带宽预算: 混合模式只按动态对象估算; 静态对象只在 init 发送 */
+    const measure = list => {
+      const packets = RMU.frameToPackets(list, project.robotId || 1);
+      return packets.reduce((a, p) => a + 15 + p.payload.length, 0);
+    };
+    const allBytes = measure(figs);
+    const dynBytes = mode === 'mixed' ? measure(figs.filter(isRuntimeDynamic)) : allBytes;
+    if (dynBytes * L.fps > L.bytesPerSec) {
+      const scope = mode === 'mixed' ? '动态对象' : '本帧';
+      addDiag(diags, 'warn', `${scope}约 ${dynBytes}B, 30Hz 需 ${dynBytes * L.fps}B/s, 超过 ${L.bytesPerSec}B/s 预算${mode === 'mixed' ? '; 静态对象只在 init 发送' : ''}`, where);
     }
   }
   return diags;
@@ -167,10 +186,14 @@ function buildFrames(project) {
       const bytes = RMU.textBytes(f.text);
       return { f, i, isText, varName, textBytes: bytes };
     });
+    const figures = objs.filter(o => !o.isText);
+    const texts = objs.filter(o => o.isText);
     return {
-      name, key, objs,
-      figures: objs.filter(o => !o.isText),
-      texts: objs.filter(o => o.isText),
+      name, key, objs, figures, texts,
+      dynFigures: figures.filter(o => isRuntimeDynamic(o.f)),
+      dynTexts: texts.filter(o => isRuntimeDynamic(o.f)),
+      staticFigures: figures.filter(o => !isRuntimeDynamic(o.f)),
+      staticTexts: texts.filter(o => !isRuntimeDynamic(o.f)),
     };
   });
 }
@@ -218,23 +241,69 @@ function emitFrame(frames, mode) {
   for (const frame of frames) {
     const k = frame.key;
     const nf = frame.figures.length, nt = frame.texts.length;
+    const ndf = frame.dynFigures.length, ndt = frame.dynTexts.length;
     out.push(`/* ============================================================`);
-    out.push(` * Frame: ${frame.name}  (figures=${nf}, texts=${nt})`);
+    out.push(` * Frame: ${frame.name}  (figures=${nf}, texts=${nt}, dynamic=${ndf + ndt})`);
     out.push(` * ============================================================ */`);
     out.push(`void rm_ui_${k}_init(void) {`);
     for (const o of frame.objs) out.push(...emitObjectInit(o));
     out.push(...emitSendSequence(frame));
-    if (nf) out.push(`    for (uint16_t i = 0; i < ${nf}; i++) rm_ui_${k}_figs[i]->operate = 2;`);
-    if (nt) out.push(`    for (uint16_t i = 0; i < ${nt}; i++) rm_ui_${k}_texts[i]->head.operate = 2;`);
-    if (mode === 'dynamic') {
-      if (nf) out.push(`    for (uint16_t i = 0; i < ${nf}; i++) rm_ui_${k}_last_figs[i] = *rm_ui_${k}_figs[i];`);
-      if (nt) out.push(`    for (uint16_t i = 0; i < ${nt}; i++) rm_ui_${k}_last_texts[i] = *rm_ui_${k}_texts[i];`);
+    if (mode === 'mixed') {
+      if (ndf) out.push(`    for (uint16_t i = 0; i < ${ndf}; i++) { rm_ui_${k}_dyn_figs[i]->operate = 2; rm_ui_${k}_last_dyn_figs[i] = *rm_ui_${k}_dyn_figs[i]; }`);
+      if (ndt) out.push(`    for (uint16_t i = 0; i < ${ndt}; i++) { rm_ui_${k}_dyn_texts[i]->head.operate = 2; rm_ui_${k}_last_dyn_texts[i] = *rm_ui_${k}_dyn_texts[i]; }`);
+    } else {
+      if (nf) out.push(`    for (uint16_t i = 0; i < ${nf}; i++) rm_ui_${k}_figs[i]->operate = 2;`);
+      if (nt) out.push(`    for (uint16_t i = 0; i < ${nt}; i++) rm_ui_${k}_texts[i]->head.operate = 2;`);
+      if (mode === 'dynamic') {
+        if (nf) out.push(`    for (uint16_t i = 0; i < ${nf}; i++) rm_ui_${k}_last_figs[i] = *rm_ui_${k}_figs[i];`);
+        if (nt) out.push(`    for (uint16_t i = 0; i < ${nt}; i++) rm_ui_${k}_last_texts[i] = *rm_ui_${k}_texts[i];`);
+      }
     }
     out.push('}');
     out.push('');
 
     out.push(`void rm_ui_${k}_update(void) {`);
-    if (mode === 'static') {
+    if (mode === 'mixed') {
+      if (!ndf && !ndt) {
+        out.push('    /* 本帧没有动态对象: 静态对象只在 init/remove 发送 */');
+      } else {
+        out.push('    uint8_t any = 0;');
+        if (ndf) {
+          out.push(`    uint8_t df[${ndf}];`);
+          out.push('    memset(df, 0, sizeof(df));');
+          out.push(`    for (uint16_t i = 0; i < ${ndf}; i++) {`);
+          out.push(`        if (memcmp(rm_ui_${k}_dyn_figs[i], &rm_ui_${k}_last_dyn_figs[i], sizeof(rm_ui_figure_t)) != 0) {`);
+          out.push(`            rm_ui_${k}_dyn_figs[i]->operate = 2;`);
+          out.push(`            rm_ui_${k}_last_dyn_figs[i] = *rm_ui_${k}_dyn_figs[i];`);
+          out.push('            df[i] = 1; any = 1;');
+          out.push('        }');
+          out.push('    }');
+        }
+        if (ndt) {
+          out.push(`    uint8_t dt[${ndt}];`);
+          out.push('    memset(dt, 0, sizeof(dt));');
+          out.push(`    for (uint16_t i = 0; i < ${ndt}; i++) {`);
+          out.push(`        if (memcmp(rm_ui_${k}_dyn_texts[i], &rm_ui_${k}_last_dyn_texts[i], sizeof(rm_ui_text_t)) != 0) {`);
+          out.push(`            rm_ui_${k}_dyn_texts[i]->head.operate = 2;`);
+          out.push(`            rm_ui_${k}_last_dyn_texts[i] = *rm_ui_${k}_dyn_texts[i];`);
+          out.push('            dt[i] = 1; any = 1;');
+          out.push('        }');
+          out.push('    }');
+        }
+        out.push('    if (!any) return;');
+        if (ndf) {
+          out.push('    {');
+          out.push('        rm_ui_figure_t *b[7]; uint8_t bn = 0;');
+          out.push(`        for (uint16_t i = 0; i < ${ndf}; i++) if (df[i]) {`);
+          out.push(`            b[bn++] = rm_ui_${k}_dyn_figs[i];`);
+          out.push('            if (bn == 7) { rm_ui_send_figures(b, bn); bn = 0; }');
+          out.push('        }');
+          out.push('        if (bn) rm_ui_send_figures(b, bn);');
+          out.push('    }');
+        }
+        if (ndt) out.push(`    for (uint16_t i = 0; i < ${ndt}; i++) if (dt[i]) rm_ui_send_text(rm_ui_${k}_dyn_texts[i]);`);
+      }
+    } else if (mode === 'static') {
       if (nf) out.push(`    for (uint16_t i = 0; i < ${nf}; i++) rm_ui_${k}_figs[i]->operate = 2;`);
       if (nt) out.push(`    for (uint16_t i = 0; i < ${nt}; i++) rm_ui_${k}_texts[i]->head.operate = 2;`);
       out.push(...emitSendSequence(frame));
@@ -279,8 +348,13 @@ function emitFrame(frames, mode) {
     out.push('');
 
     out.push(`void rm_ui_${k}_remove(void) {`);
-    if (nf) out.push(`    for (uint16_t i = 0; i < ${nf}; i++) rm_ui_${k}_figs[i]->operate = 3;`);
-    if (nt) out.push(`    for (uint16_t i = 0; i < ${nt}; i++) rm_ui_${k}_texts[i]->head.operate = 3;`);
+    if (mode === 'mixed') {
+      for (const o of frame.figures) out.push(`    ${o.varName}.operate = 3;`);
+      for (const o of frame.texts) out.push(`    ${o.varName}.head.operate = 3;`);
+    } else {
+      if (nf) out.push(`    for (uint16_t i = 0; i < ${nf}; i++) rm_ui_${k}_figs[i]->operate = 3;`);
+      if (nt) out.push(`    for (uint16_t i = 0; i < ${nt}; i++) rm_ui_${k}_texts[i]->head.operate = 3;`);
+    }
     out.push(...emitSendSequence(frame));
     out.push('}');
     out.push('');
@@ -292,7 +366,7 @@ function emitHeader(project, frames, mode, diagnostics) {
   const out = [];
   out.push('/* ============================================================');
   out.push(' * rm_ui.h —— 由 RM-JIT-UI 生成');
-  out.push(` * 模式: ${mode === 'dynamic' ? '动态(自动 diff + 拆包)' : '静态(手动 update/remove)'}`);
+  out.push(` * 模式: ${modeLabel(mode)}`);
   const meta = project.meta || {};
   if (meta.teamName) out.push(` * 战队: ${ctext(meta.teamName)}`);
   if (meta.source) out.push(` * 来源: ${ctext(meta.source)}`);
@@ -390,7 +464,7 @@ function emitSource(project, frames, mode) {
   const out = [];
   out.push('/* ============================================================');
   out.push(' * rm_ui.c —— 由 RM-JIT-UI 生成');
-  out.push(` * 模式: ${mode === 'dynamic' ? '动态' : '静态'}`);
+  out.push(` * 模式: ${modeLabel(mode)}`);
   const meta = project.meta || {};
   if (meta.teamName) out.push(` * 战队: ${ctext(meta.teamName)}`);
   if (meta.source) out.push(` * 来源: ${ctext(meta.source)}`);
@@ -493,13 +567,25 @@ function emitSource(project, frames, mode) {
       }
     }
     const nf = frame.figures.length, nt = frame.texts.length;
-    if (nf) {
-      out.push(`static rm_ui_figure_t *const rm_ui_${frame.key}_figs[${nf}] = { ${frame.figures.map(o => '&' + o.varName).join(', ')} };`);
-      if (mode === 'dynamic') out.push(`static rm_ui_figure_t rm_ui_${frame.key}_last_figs[${nf}];`);
-    }
-    if (nt) {
-      out.push(`static rm_ui_text_t *const rm_ui_${frame.key}_texts[${nt}] = { ${frame.texts.map(o => '&' + o.varName).join(', ')} };`);
-      if (mode === 'dynamic') out.push(`static rm_ui_text_t rm_ui_${frame.key}_last_texts[${nt}];`);
+    if (mode === 'mixed') {
+      const ndf = frame.dynFigures.length, ndt = frame.dynTexts.length;
+      if (ndf) {
+        out.push(`static rm_ui_figure_t *const rm_ui_${frame.key}_dyn_figs[${ndf}] = { ${frame.dynFigures.map(o => '&' + o.varName).join(', ')} };`);
+        out.push(`static rm_ui_figure_t rm_ui_${frame.key}_last_dyn_figs[${ndf}];`);
+      }
+      if (ndt) {
+        out.push(`static rm_ui_text_t *const rm_ui_${frame.key}_dyn_texts[${ndt}] = { ${frame.dynTexts.map(o => '&' + o.varName).join(', ')} };`);
+        out.push(`static rm_ui_text_t rm_ui_${frame.key}_last_dyn_texts[${ndt}];`);
+      }
+    } else {
+      if (nf) {
+        out.push(`static rm_ui_figure_t *const rm_ui_${frame.key}_figs[${nf}] = { ${frame.figures.map(o => '&' + o.varName).join(', ')} };`);
+        if (mode === 'dynamic') out.push(`static rm_ui_figure_t rm_ui_${frame.key}_last_figs[${nf}];`);
+      }
+      if (nt) {
+        out.push(`static rm_ui_text_t *const rm_ui_${frame.key}_texts[${nt}] = { ${frame.texts.map(o => '&' + o.varName).join(', ')} };`);
+        if (mode === 'dynamic') out.push(`static rm_ui_text_t rm_ui_${frame.key}_last_texts[${nt}];`);
+      }
     }
     out.push('');
   }
@@ -513,7 +599,7 @@ function emitReadme(project, frames, mode, diagnostics) {
   const out = [];
   out.push('# RM-JIT-UI 生成代码说明');
   out.push('');
-  out.push(`- 模式: **${mode === 'dynamic' ? '动态 (自动 diff)' : '静态 (手动 update)'}**`);
+  out.push(`- 模式: **${modeLabel(mode)}**`);
   out.push(`- 机器人 ID: ${project.robotId || 1}`);
   out.push(`- Frame: ${frames.map(f => f.name).join(', ') || '(无)'}`);
   out.push(`- 校验: ${errors} 个错误, ${warns} 个警告`);
@@ -539,20 +625,43 @@ function emitReadme(project, frames, mode, diagnostics) {
   out.push('');
   out.push('## API');
   out.push('```c');
-  out.push('void rm_ui_<frame>_init(void);   /* 发送 add 包并记录基准 */');
-  out.push('void rm_ui_<frame>_update(void); /* 静态: 重发整帧; 动态: 仅重发变化对象 */');
+  out.push('void rm_ui_<frame>_init(void);   /* 发送 add 包并记录动态基准 */');
+  out.push('void rm_ui_<frame>_update(void); /* 混合/动态: 仅重发变化对象; 静态: 重发整帧 */');
   out.push('void rm_ui_<frame>_remove(void); /* 删除整帧对象 */');
   out.push('void rm_ui_clear_all(void);');
   out.push('void rm_ui_clear_layer(uint8_t layer);');
   out.push('void rm_ui_text_set(rm_ui_text_t *t, const char *s);');
   out.push('```');
   out.push('');
+  if (mode === 'mixed') {
+    out.push('## 混合模式分组');
+    out.push('混合模式把一帧拆成静态组和动态组：');
+    out.push('');
+    out.push('- **静态组**：未启用动态绑定的直线/矩形/圆/椭圆/圆弧/文字。只在 `init()` 和 `remove()` 发送，`update()` 完全不会重发。');
+    out.push('- **动态组**：所有整数/浮点对象，以及属性面板里启用了「动态绑定」的图形/文字。`update()` 用 `memcmp` 只检查这些对象，变化才发包。');
+    out.push('- 例：`POWER:` 是未绑定文字，只发一次；`35` 是整数对象，改值后 `update()` 只发 `35`。');
+    out.push('- 运行时需要修改的文字，请在属性面板启用动态绑定；否则按静态处理，只在 `init/remove` 发送。');
+    out.push('- 前缀和数值必须是两个对象（如文字 `POWER:` + 整数 `35`）；协议不支持替换同一字符串的局部内容。');
+    out.push('');
+    out.push('| Frame | 静态图形 | 动态图形 | 静态文字 | 动态文字 |');
+    out.push('|---|---:|---:|---:|---:|');
+    for (const f of frames) out.push(`| ${mdtext(f.name)} | ${f.staticFigures.length} | ${f.dynFigures.length} | ${f.staticTexts.length} | ${f.dynTexts.length} |`);
+    out.push('');
+  }
+  let exFrame = null, exNum = null, exText = null;
+  for (const f of frames) {
+    if (!exFrame && (f.dynFigures.length || f.dynTexts.length)) exFrame = f;
+    if (!exNum) exNum = f.dynFigures.find(o => o.f.type === 'int' || o.f.type === 'float') || null;
+    if (!exText) exText = f.dynTexts[0] || null;
+  }
+  if (!exFrame) exFrame = frames[0] || null;
   out.push('## 修改对象');
   out.push('所有对象以 `rm_ui_<frame>_<name>` 暴露。例如：');
   out.push('```c');
-  out.push('rm_ui_default_A01.value = 123;   /* 整数 */');
-  out.push('rm_ui_text_set(&rm_ui_default_A02, "HEAT");');
-  out.push('rm_ui_default_update();');
+  if (exNum) out.push(`${exNum.varName}.value = 35;   /* 动态数字 */`);
+  else if (!exText) out.push('/* 本帧没有动态对象；静态对象只在 init/remove 发送 */');
+  if (exText) out.push(`rm_ui_text_set(&${exText.varName}, "READY"); /* 已绑定文字 */`);
+  if (exFrame) out.push(`rm_ui_${exFrame.key}_update();`);
   out.push('```');
   out.push('');
   out.push('## 注意');
@@ -560,7 +669,7 @@ function emitReadme(project, frames, mode, diagnostics) {
   out.push('- 全局 ≤30Hz；本工具已按 `3720B/s` 预算给出警告，运行期仍需自行限速。');
   out.push('- 文本仅 ASCII，最长 30 字节；`rm_ui_text_set` 会安全截断。');
   out.push('- 位域结构依赖小端编译器；`rm_ui_figure_t` 必须为 15 字节（头文件有编译期检查）。');
-  out.push('- 静态模式的 `update` 会重发整帧；动态模式使用 `memcmp` 自动找出变化对象。');
+  out.push('- 静态模式 `update` 重发整帧；动态/混合模式使用 `memcmp` 只发变化对象；混合模式只扫描动态组。');
   out.push('');
   if (diagnostics.length) {
     out.push('## 生成诊断');
@@ -578,7 +687,7 @@ function emitReadme(project, frames, mode, diagnostics) {
 
 function generate(project, opts) {
   opts = opts || {};
-  const mode = opts.mode === 'dynamic' ? 'dynamic' : 'static';
+  const mode = opts.mode === 'dynamic' ? 'dynamic' : opts.mode === 'static' ? 'static' : 'mixed';
   if (!RMU.CRC8_TAB || !RMU.CRC16_TAB) {
     return {
       ok: false,
@@ -588,7 +697,7 @@ function generate(project, opts) {
       stats: {},
     };
   }
-  const diagnostics = validateProject(project);
+  const diagnostics = validateProject(project, mode);
   const frames = buildFrames(project);
   const cm = project.meta || {};
   const cmakeLines = [];

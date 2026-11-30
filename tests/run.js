@@ -147,6 +147,26 @@ test('codegen: 静态/动态 C 文件齐全', () => {
   }
 });
 
+test('codegen: 混合模式静态/动态分组, 默认即混合', () => {
+  const p = RMU.emptyProject();
+  p.frames.default = fixtures.map(f => Object.assign({}, f));
+  p.frames.default.push({ name: 'D01', type: 'arc', x: 100, y: 100, rx: 20, ry: 20, a0: 0, a1: 90, width: 2, color: 'green', layer: 0,
+    dyn: { enabled: true, signal: 'heat', effect: 'a1' } });
+  const r = RMU.generateC(p, { mode: 'mixed' });
+  assert.ok(r.ok, JSON.stringify(r.diagnostics));
+  assert.strictEqual(r.mode, 'mixed');
+  assert.strictEqual(RMU.generateC(p).mode, 'mixed');
+  const c = r.files['rm_ui.c'];
+  assert.ok(c.includes('rm_ui_default_dyn_figs[3]'), '动态图形应包含 I01/F01/D01');
+  assert.ok(!c.includes('rm_ui_default_last_figs'), '混合模式不应生成全量 last 数组');
+  const update = c.slice(c.indexOf('void rm_ui_default_update'), c.indexOf('void rm_ui_default_remove'));
+  assert.ok(!update.includes('T01'), '静态文字不应进入 update');
+  assert.ok(!update.includes('L01'), '静态图形不应进入 update');
+  const md = r.files['README.md'];
+  assert.ok(md.includes('混合模式分组'));
+  assert.ok(md.includes('| default | 5 | 3 | 1 | 0 |'), '静态/动态分组统计不正确');
+});
+
 test('presets: 摩擦轮开关灯带 0/1 信号与状态颜色映射', () => {
   const p = RMU.PRESETS.find(x => x.id === 'friction-switch');
   assert.ok(p, 'friction-switch preset missing');

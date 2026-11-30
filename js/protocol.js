@@ -397,10 +397,10 @@ RMU.validateFrame = function(figures) {
   return items;
 };
 
-/* C 代码导出: 由 codegen.js 提供(静态/动态, 多 Frame, 文本安全) */
+/* C 代码导出: 由 codegen.js 提供(混合/静态/动态, 多 Frame, 文本安全) */
 RMU.exportCCode = function(project, opts) {
   if (!RMU.generateC) throw new Error('codegen.js 未加载');
-  return RMU.generateC(project, opts || { mode: 'static' }).files['rm_ui.c'] || '';
+  return RMU.generateC(project, opts || {}).files['rm_ui.c'] || '';
 };
 
 /* ---------- 串口 bin 导出 ---------- */

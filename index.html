@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130bk">
+<link rel="stylesheet" href="css/style.css?v=20261130bn">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -68,6 +68,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   <div class="menu" id="exportMenu">
     <button class="tool-action" id="btnExport" aria-haspopup="true" aria-expanded="false">导出 ▾</button>
     <div class="menu-pop" role="menu" hidden>
+      <button class="menu-item" id="btnExportCMixed" role="menuitem">下位机 C 代码 · 混合（推荐）</button>
       <button class="menu-item" id="btnExportCStatic" role="menuitem">下位机 C 代码 · 静态 (.h/.c)</button>
       <button class="menu-item" id="btnExportCDynamic" role="menuitem">下位机 C 代码 · 动态 (.h/.c)</button>
       <button class="menu-item" id="btnExportBin" role="menuitem">串口帧二进制 (.bin)</button>
@@ -384,11 +385,12 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 <div class="modal-backdrop" id="modalCProject" hidden>
   <div class="modal modal-code-edit" role="dialog" aria-modal="true" aria-label="工程 C 代码">
     <header class="modal-head">
-      <h2>C 工程代码 <span class="serial-state" id="cProjectMode">静态</span></h2>
+      <h2>C 工程代码 <span class="serial-state" id="cProjectMode">混合</span></h2>
       <div class="modal-head-actions">
         <select class="select" id="cProjectModeSel" style="width:82px;height:24px;font-size:11px">
-          <option value="static">静态</option>
+          <option value="mixed">混合</option>
           <option value="dynamic">动态</option>
+          <option value="static">静态</option>
         </select>
         <button class="btn btn-sm" id="cProjectRegen">重新生成</button>
         <button class="btn btn-sm btn-primary" id="cProjectSave">保存到工程</button>
@@ -452,15 +454,15 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130bk"></script>
-<script src="js/dynamic.js?v=20261130bk"></script>
-<script src="js/codegen.js?v=20261130bk"></script>
-<script src="js/projects.js?v=20261130bk"></script>
-<script src="js/model.js?v=20261130bk"></script>
-<script src="js/view.js?v=20261130bk"></script>
-<script src="js/presets.js?v=20261130bk"></script>
-<script src="js/shared.js?v=20261130bk"></script>
-<script src="js/main.js?v=20261130bk"></script>
-<script src="js/serial.js?v=20261130bk"></script>
+<script src="js/protocol.js?v=20261130bn"></script>
+<script src="js/dynamic.js?v=20261130bn"></script>
+<script src="js/codegen.js?v=20261130bn"></script>
+<script src="js/projects.js?v=20261130bn"></script>
+<script src="js/model.js?v=20261130bn"></script>
+<script src="js/view.js?v=20261130bn"></script>
+<script src="js/presets.js?v=20261130bn"></script>
+<script src="js/shared.js?v=20261130bn"></script>
+<script src="js/main.js?v=20261130bn"></script>
+<script src="js/serial.js?v=20261130bn"></script>
 </body>
 </html>
