@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130dz">
+<link rel="stylesheet" href="css/style.css?v=20261130eb">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -108,7 +108,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   <label class="bg-opacity" title="背景透明度"><input type="range" id="bgOpacity" min="10" max="95" value="45"></label>
   <button class="tool-action" id="btnBgFile" title="替换背景截图">换背景</button>
   <input type="file" id="bgFile" accept="image/*" hidden>
-  <span class="actionbar-hint">空格+拖拽旋转 · 空白平移 · 滚轮缩放 · Ctrl/Shift 多选</span>
+  <span class="actionbar-hint">Q 旋转工具 · 空格+拖拽旋转 · 空白平移 · 滚轮缩放</span>
   <input type="file" id="fileOpen" accept=".json,.rmui,.c,.h,.elf,.axf,.out" multiple hidden>
   <input type="file" id="componentFile" accept=".json,.rmuic,.rmuic.json,.c,.h,.elf,.axf,.out" multiple hidden>
 </div>
@@ -135,6 +135,9 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
         </button>
         <button class="tool-btn" data-tool="pencil" title="自由画笔（折线组）">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13 C4 7 6 12 8 7 S12 4 14 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>画笔</span>
+        </button>
+        <button class="tool-btn" data-tool="rotate" title="旋转工具：点选组件后拖动，360° 跟随鼠标 (Q)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.6 5.1A5.2 5.2 0 1 0 13.2 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12.8 2.7V6.2H9.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/></svg><span>旋转</span><kbd>Q</kbd>
         </button>
       </div>
       <div class="draw-section">
@@ -172,7 +175,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
       </div>
       <div class="draw-help">
         <p>拖拽画布绘制；<kbd>Shift</kbd> 约束水平/垂直/正方形，<kbd>Alt</kbd> 临时关闭吸附。</p>
-        <p>选中后用 8 个手柄缩放；<kbd>空格</kbd>+拖拽任意旋转（<kbd>Shift</kbd> 吸附 15°）。</p>
+        <p>选中后用 8 个手柄缩放；<kbd>Q</kbd> 旋转工具或 <kbd>空格</kbd>+拖拽可 360° 旋转（<kbd>Shift</kbd> 吸附 15°）。</p>
         <p>方向键微调，<kbd>Del</kbd> 删除，<kbd>Ctrl+Z</kbd> 撤销。</p>
       </div>
     </section>
@@ -590,20 +593,20 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130dz"></script>
-<script src="js/transform.js?v=20261130dz"></script>
-<script src="js/dynamic.js?v=20261130dz"></script>
-<script src="js/codegen.js?v=20261130dz"></script>
-<script src="js/projects.js?v=20261130dz"></script>
-<script src="js/model.js?v=20261130dz"></script>
-<script src="js/view.js?v=20261130dz"></script>
-<script src="js/presets.js?v=20261130dz"></script>
-<script src="js/shared.js?v=20261130dz"></script>
-<script src="js/clogic.js?v=20261130dz"></script>
-<script src="js/cimport.js?v=20261130dz"></script>
-<script src="js/main.js?v=20261130dz"></script>
-<script src="js/serial.js?v=20261130dz"></script>
-<script src="js/elf.js?v=20261130dz"></script>
-<script src="js/elfdwarf.js?v=20261130dz"></script>
+<script src="js/protocol.js?v=20261130eb"></script>
+<script src="js/transform.js?v=20261130eb"></script>
+<script src="js/dynamic.js?v=20261130eb"></script>
+<script src="js/codegen.js?v=20261130eb"></script>
+<script src="js/projects.js?v=20261130eb"></script>
+<script src="js/model.js?v=20261130eb"></script>
+<script src="js/view.js?v=20261130eb"></script>
+<script src="js/presets.js?v=20261130eb"></script>
+<script src="js/shared.js?v=20261130eb"></script>
+<script src="js/clogic.js?v=20261130eb"></script>
+<script src="js/cimport.js?v=20261130eb"></script>
+<script src="js/main.js?v=20261130eb"></script>
+<script src="js/serial.js?v=20261130eb"></script>
+<script src="js/elf.js?v=20261130eb"></script>
+<script src="js/elfdwarf.js?v=20261130eb"></script>
 </body>
 </html>

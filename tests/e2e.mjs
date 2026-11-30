@@ -94,6 +94,23 @@ try {
   if (!info.transform || !info.transform.ok || info.transform.type !== 'rect' || info.transform.handles !== 9 || !info.transform.swapped || !info.transform.scaled) {
     throw new Error('transform handles/rotation/scale failed: ' + JSON.stringify(info.transform));
   }
+
+  const turn = await page.evaluate(() => {
+    const f = window.Model.curFigs().find(x => x.type === 'rect');
+    window.Model.select([f.name]);
+    const box = window.View.selectionBounds();
+    const [cx, cy] = window.View.toScreen(box.cx, box.cy);
+    const d = {
+      box, orig: [JSON.parse(JSON.stringify(f))], names: [f.name],
+      startAng: 0, prevAng: 0, accum: 0, deg: 0, preview: null,
+    };
+    for (let i = 1; i <= 24; i++) {
+      const a = i * Math.PI / 12;
+      window.View.updateRotate(d, cx + Math.cos(a) * 100, cy + Math.sin(a) * 100, false);
+    }
+    return { deg: d.deg, button: !!document.querySelector('#toolGrid [data-tool="rotate"]') };
+  });
+  if (!turn.button || Math.abs(turn.deg - 360) > 2) throw new Error('360° rotate accumulation failed: ' + JSON.stringify(turn));
   if (errors.length) throw new Error('page errors: ' + errors.join(' | '));
   console.log(`PASS e2e: template ${info.figs} figs · mixed/payload/native C · transform=${info.transform.handles} handles · manifest=${info.manifest}`);
 } finally {

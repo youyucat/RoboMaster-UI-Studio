@@ -3030,7 +3030,7 @@ setInterval(() => {
 /* ============ 键盘 ============ */
 let nudgeTimer = null;
 let nudgeStarted = false;
-const TOOL_KEYS = { v: 'select', l: 'line', r: 'rect', c: 'round', e: 'ellipse', a: 'arc', t: 'text', i: 'int', f: 'float' };
+const TOOL_KEYS = { v: 'select', q: 'rotate', l: 'line', r: 'rect', c: 'round', e: 'ellipse', a: 'arc', t: 'text', i: 'int', f: 'float' };
 document.addEventListener('keydown', e => {
   const tag = document.activeElement && document.activeElement.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (document.activeElement && document.activeElement.isContentEditable)) return;
@@ -3153,10 +3153,11 @@ From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像�
 <p>C 代码默认「混合」模式：<span class="mono-x">init()</span> 发送全部对象；<span class="mono-x">update()</span> 只检查整数/浮点和已启用动态绑定的图形/文字，变化才发包。未绑定的静态标签和图形只发一次，例如 POWER: 常驻、35 动态刷新。注意前缀和数值要画成两个对象（文字 + 整数/浮点），协议不支持替换同一个字符串的局部内容。</p>
 <h3>选择、缩放与旋转</h3>
 <p>选中图形或组件后，包围盒显示 <b>4 条边 + 4 个角</b>共 8 个缩放手柄；拖角默认自由改宽高，按住 <kbd>Shift</kbd> 锁定比例。拖顶部的圆形手柄可旋转，<kbd>Shift</kbd> 吸附 15°。</p>
+<p>也可以按 <kbd>Q</kbd> 或点左侧「旋转」工具：点选组件后直接在画布拖动，组件会跟随鼠标方向连续旋转，支持超过 360°。</p>
 <p><kbd>Space</kbd>+拖拽选中图形可任意角旋转；在空白处 <kbd>Space</kbd>+拖拽仍是平移。右键菜单提供 ±90°、180°、45°、水平/垂直翻转；绘制左栏也有左转 / 右转 / 水平翻 / 垂直翻按钮。</p>
 <p>0x0301 没有全局旋转/缩放字段，变换会烘焙到协议几何：直线端点、圆弧角度精确变换；矩形转到 90° 的整数倍仍是矩形，任意角会拆成 4 条线；正圆非等比缩放会转成椭圆；椭圆/椭圆弧任意角旋转用折线近似。字符/数字没有字形角度，旋转/翻转时只移动锚点并保持文字正向，界面会提示。</p>
 <h3>快捷键</h3>
-<p><kbd>V</kbd> 选择 <kbd>L</kbd> 直线 <kbd>R</kbd> 矩形 <kbd>C</kbd> 圆 <kbd>E</kbd> 椭圆 <kbd>A</kbd> 弧 <kbd>T</kbd> 字符 <kbd>I</kbd> 整数 <kbd>F</kbd> 浮点 ·
+<p><kbd>V</kbd> 选择 <kbd>Q</kbd> 旋转 <kbd>L</kbd> 直线 <kbd>R</kbd> 矩形 <kbd>C</kbd> 圆 <kbd>E</kbd> 椭圆 <kbd>A</kbd> 弧 <kbd>T</kbd> 字符 <kbd>I</kbd> 整数 <kbd>F</kbd> 浮点 ·
 <kbd>Del</kbd> 删除 · <kbd>Ctrl+Z/Y</kbd> 撤销重做 · <kbd>Ctrl+C/V/D</kbd> 复制/粘贴/副本 · 方向键微调(Shift×10) ·
 <kbd>Space</kbd>+拖拽选中图形旋转；空白处平移 · 滚轮缩放 · <kbd>G</kbd> 吸附 · <kbd>P</kbd> 播放 · <kbd>Esc</kbd> 停止 · <kbd>F1</kbd> 帮助</p>
 <p>多选后右键可对齐/等距；拖动/绘制时按住 <kbd>Alt</kbd> 临时关闭吸附，<kbd>Shift</kbd> 约束水平/垂直/正方形。角点缩放按 <kbd>Shift</kbd> 锁定比例，旋转按 <kbd>Shift</kbd> 吸附 15°。</p>

@@ -129,6 +129,22 @@ const View = {
         return;
       }
 
+      if (this.tool === 'rotate') {
+        const f = figAt(sx, sy);
+        if (f) {
+          let names;
+          if (f._group && this.drilledGroup !== f._group) {
+            names = Model.curFigs().filter(x => x._group === f._group).map(x => x.name);
+          } else {
+            names = [f.name];
+          }
+          if (!names.every(n => Model.s.selected.includes(n))) Model.select(names);
+        }
+        if (!Model.s.selected.length) return;
+        this.beginRotate(sx, sy);
+        return;
+      }
+
       if (this.tool === 'select') {
         const h = handleAt(sx, sy);
         if (h) {
@@ -202,6 +218,8 @@ const View = {
           if (h) cv.style.cursor = cursorForHandle(h.kind);
           else if (this.spaceDown) cv.style.cursor = 'grab';
           else cv.style.cursor = this.hover ? 'move' : 'default';
+        } else if (this.tool === 'rotate' && !this.runtime) {
+          cv.style.cursor = 'grab';
         }
         if (!!wasHover !== !!this.hover) this.invalidate();
         return;
@@ -293,6 +311,7 @@ const View = {
       this.guides = [];
       this.invalidate();
       if (this.tool === 'select') cv.style.cursor = 'default';
+      else if (this.tool === 'rotate') cv.style.cursor = 'grab';
       if (!d) return;
       const [sx, sy] = ptr(e);
       if (d.mode === 'erase') {
@@ -354,7 +373,7 @@ const View = {
     });
     window.addEventListener('blur', () => { this.spaceDown = false; });
     window.addEventListener('keyup', e => {
-      if (e.code === 'Space') { this.spaceDown = false; this.canvas.style.cursor = ''; }
+      if (e.code === 'Space') { this.spaceDown = false; this.canvas.style.cursor = this.tool === 'rotate' ? 'grab' : this.tool === 'select' ? 'default' : 'crosshair'; }
     });
     window.addEventListener('resize', () => this.invalidate());
   },
@@ -386,6 +405,7 @@ const View = {
     }
     this.dragging = null;
     if (this.tool === 'select') this.canvas.style.cursor = 'default';
+    else if (this.tool === 'rotate') this.canvas.style.cursor = 'grab';
     this.invalidate();
   },
 
@@ -411,7 +431,7 @@ const View = {
 
   setBackground(img) { this.bgImg = img; this.invalidate(); },
 
-  setTool(t) { this.tool = t; this.guides = []; this.canvas.style.cursor = t === 'select' ? 'default' : 'crosshair'; this.invalidate(); },
+  setTool(t) { this.tool = t; this.guides = []; this.canvas.style.cursor = t === 'select' ? 'default' : t === 'rotate' ? 'grab' : 'crosshair'; this.invalidate(); },
   setRuntime(list) { this.runtime = list; this.invalidate(); },
 
   figureFromDraw(d, uniform) {
@@ -573,12 +593,13 @@ const View = {
     const box = Transform && Transform.bounds(figs);
     if (!box) return;
     const [csx, csy] = this.toScreen(box.cx, box.cy);
+    const startAng = Math.atan2(sy - csy, sx - csx);
     this.dragging = {
       mode: 'rotate',
       orig: figs.map(f => JSON.parse(JSON.stringify(f))),
       names: figs.map(f => f.name),
       box, deg: 0, preview: null,
-      startAng: Math.atan2(sy - csy, sx - csx),
+      startAng, prevAng: startAng, accum: 0,
     };
     this.canvas.style.cursor = 'grabbing';
   },
@@ -617,7 +638,13 @@ const View = {
   },
   updateRotate(d, sx, sy, shift) {
     const [csx, csy] = this.toScreen(d.box.cx, d.box.cy);
-    let deg = (Math.atan2(sy - csy, sx - csx) - d.startAng) * 180 / Math.PI;
+    const ang = Math.atan2(sy - csy, sx - csx);
+    let delta = ang - (d.prevAng === undefined ? d.startAng : d.prevAng);
+    while (delta > Math.PI) delta -= TAU;
+    while (delta < -Math.PI) delta += TAU;
+    d.accum = (d.accum || 0) + delta;
+    d.prevAng = ang;
+    let deg = d.accum * 180 / Math.PI;
     if (shift) deg = Math.round(deg / 15) * 15;
     d.deg = deg;
     d.preview = Transform.rotate(d.orig, deg, { center: d.box }).figs;
@@ -934,7 +961,7 @@ const View = {
           ctx.stroke();
         }
         for (const h of hs) {
-          if (h.kind === 'rotate') continue;
+          if (h.kind === 'rotate' || this.tool === 'rotate') continue;
           ctx.fillStyle = '#FF5A36';
           ctx.strokeStyle = '#0A101B';
           ctx.lineWidth = 1.5;
