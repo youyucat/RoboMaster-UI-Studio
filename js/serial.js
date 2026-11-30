@@ -523,6 +523,11 @@ function initSerialUI() {
     for (const frame of frames) session.feed(frame);
     appendLog('info', `模拟 0x0301 · ${field.label} → ${stateOptionLabel(opt)}`);
   }
+  function closeStateMenus() {
+    if (!miniStates) return;
+    miniStates.querySelectorAll('.mini-state-menu').forEach(m => { m.hidden = true; });
+    miniStates.querySelectorAll('.mini-state-btn').forEach(b => b.setAttribute('aria-expanded', 'false'));
+  }
   function renderMiniStates(project) {
     if (!miniStates) return;
     miniStates.innerHTML = '';
@@ -532,25 +537,56 @@ function initSerialUI() {
     elfSim = { project, fields, seq: 0 };
     for (const field of fields.slice(0, 6)) {
       const fig = project.frames.default.find(f => f.name === field.target);
-      const label = document.createElement('label');
-      const text = document.createElement('span');
-      text.textContent = field.label.replace(/\s*状态$/, '');
-      label.appendChild(text);
-      const sel = document.createElement('select');
-      sel.className = 'select';
+      const idx = stateIndexFor(field, fig);
+      const wrap = document.createElement('div');
+      wrap.className = 'mini-state';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-sm mini-state-btn';
+      btn.setAttribute('aria-haspopup', 'listbox');
+      btn.setAttribute('aria-expanded', 'false');
+      const short = field.label.replace(/\s*状态$/, '');
+      const setBtn = i => { btn.textContent = `${short}: ${stateOptionLabel(field.options[i])}`; };
+      setBtn(idx);
+      const menu = document.createElement('div');
+      menu.className = 'mini-state-menu';
+      menu.setAttribute('role', 'listbox');
+      menu.hidden = true;
+      const items = [];
       field.options.forEach((o, i) => {
-        const op = document.createElement('option');
-        op.value = String(i);
-        op.textContent = stateOptionLabel(o);
-        sel.appendChild(op);
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'mini-state-item' + (i === idx ? ' active' : '');
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', i === idx ? 'true' : 'false');
+        item.textContent = stateOptionLabel(o);
+        item.addEventListener('click', e => {
+          e.stopPropagation();
+          feedElfState(field, i);
+          setBtn(i);
+          items.forEach((x, k) => {
+            x.classList.toggle('active', k === i);
+            x.setAttribute('aria-selected', k === i ? 'true' : 'false');
+          });
+          menu.hidden = true;
+          btn.setAttribute('aria-expanded', 'false');
+          btn.focus();
+        });
+        items.push(item);
+        menu.appendChild(item);
       });
-      sel.value = String(stateIndexFor(field, fig));
-      sel.addEventListener('change', () => {
-        feedElfState(field, sel.value);
-        renderState();
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        const open = menu.hidden;
+        closeStateMenus();
+        if (open) {
+          menu.hidden = false;
+          btn.setAttribute('aria-expanded', 'true');
+        }
       });
-      label.appendChild(sel);
-      miniStates.appendChild(label);
+      wrap.appendChild(btn);
+      wrap.appendChild(menu);
+      miniStates.appendChild(wrap);
     }
   }
   async function replayBytes(bytes, label) {
@@ -922,6 +958,12 @@ function initSerialUI() {
     try { localStorage.setItem('rmu_serial_url', virtualUrl.value.trim()); } catch (_) {}
     if (modeSel.value === 'virtual') probeBridge();
   });
+  document.addEventListener('click', e => {
+    if (miniStates && !e.target.closest('.mini-state')) closeStateMenus();
+  });
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeStateMenus();
+  }, true);
   modal.addEventListener('click', e => {
     if (e.target.closest('[data-close]') || e.target.classList.contains('modal-backdrop')) {
       e.preventDefault();

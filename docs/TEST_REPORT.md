@@ -42,8 +42,9 @@ node tests/run.js
 | 真实 ARM Cortex-M4 ELF（合成帧） | PASS：`.rodata` 中 3 图 / 2 包，机器类型 ARM，模式“整帧” |
 | 真实工程 ELF + DWARF（RM-JIT-RC current.elf） | PASS：`referee_my_ui_init` 20 图，sl/ac/ss/sd/hb/hx 坐标与状态文本全部对上 |
 | DWARF 初始化调用优先 | PASS：有 DWARF 时不再使用 15B 启发式，避免乱码图形 |
-| DWARF 动态状态提取（真实 RM-JIT-RC ELF） | PASS：摩擦轮 ON/OFF、拨弹盘 ON/OFF、发射 SINGLE/AUTO、发射档 ECO/NORMAL |
+| DWARF 动态状态提取（真实 RM-JIT-RC ELF） | PASS：小陀螺 OFF/VARY/CONST、摩擦轮 ON/OFF、拨弹盘 ON/OFF、发射 SINGLE/AUTO/BURST3/OFF、发射档 ECO/NORMAL/BURST、热量档 4 档 |
 | 迷你条动态模拟 | PASS：摩擦轮切 ON → 发送 0x110 文本帧 → 画布 FRICT 变绿并显示 ON [RMB] |
+| 迷你条向上弹出层 | PASS：发射档菜单在按钮上方展开，ECO/NORMAL/BURST 三档无遮挡；切 BURST 显示黄色 BURST 12.0/s [X] |
 | 非 ELF 文件 | PASS：明确报错，不崩溃 |
 | 指定初始化与原始 0x0301 字节数组解析 | PASS |
 | `.bin` 帧长与串口帧一致 | PASS |

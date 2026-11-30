@@ -21,7 +21,7 @@
    - 解析 `.debug_info` 的 `DW_TAG_GNU_call_site` 参数表，恢复初始化函数里的名称、坐标、图层、颜色、字号、文本。
    - 只取绘制调用最多的那个初始化函数，避免把运行时 `CHANGE` 的颜色/文本混进来。
    - 需要编译时带 `-g`；实测 RM-JIT-RC Cortex-M4 工程恢复 **20 图 / 全部状态文本**。
-   - 同时从所有相关函数收集同一位置/同一目标的文本和颜色变体，生成动态状态选项（摩擦轮 ON/OFF、拨弹盘 ON/OFF、发射 SINGLE/AUTO、发射档 ECO/NORMAL 等），写入工程「C 状态」，或在快速测试迷你条直接切换。
+   - 同时从所有相关函数收集同一位置/同一目标的文本和颜色变体，生成动态状态选项（小陀螺 OFF/VARY/CONST、摩擦轮 ON/OFF、拨弹盘 ON/OFF、发射 SINGLE/AUTO/BURST3/OFF、发射档 ECO/NORMAL/BURST、热量档 SINGLE/HOLD/NORMAL/OFF），写入工程「C 状态」，或在快速测试迷你条直接切换。
 3. **无帧头的 0x0301 payload**
    - 如果固件把内容头 + 图形放在数组里，运行时才加帧头，会按 `content_id + sender + receiver + 图形` 查找。
    - 支持 `0x0101/0102/0103/0104/0110`，并校验 sender/receiver 与 ADD 操作。
@@ -54,4 +54,4 @@
 - **真实工程 ELF**：RM-JIT-RC `firmware/current.elf`（ARM Cortex-M4）→ DWARF 初始化函数 `referee_my_ui_init`，20 图，坐标/颜色/文本全部对上（`sl0-4 / ac0 / ss0-4 / sd0-4 / hb0-1 / hx1-2`）。
 - **其他构建**：`build/basic_framework.elf`、`firmware/sentry.elf` 同样恢复 18–20 图。
 - **合成 ELF64 / ELF32**：完整帧、无帧头 payload、15B 图形表、DWARF 集成路径均通过。
-- **浏览器**：导入 `current.elf` 创建 20 图工程；快速测试「回放 ELF」镜像 20 图，迷你条 4 个状态；摩擦轮切 ON 后画布显示绿色 `ON [RMB]`，日志出现 `RX 0x110`。
+- **浏览器**：导入 `current.elf` 创建 20 图工程；快速测试「回放 ELF」镜像 20 图，迷你条 4 个状态；摩擦轮切 ON 后画布显示绿色 `ON [RMB]`，日志出现 `RX 0x110`；发射档弹出层在按钮上方展开，ECO/NORMAL/BURST 三档完整，切 BURST 显示黄色 `BURST 12.0/s [X]`。

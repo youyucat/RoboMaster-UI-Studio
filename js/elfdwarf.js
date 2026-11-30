@@ -464,6 +464,41 @@ function extractDwarfFigures(elf) {
   if (!figs.length) return { figs: [], reason: 'DWARF 初始化调用没有可用坐标' };
 
   /* 收集所有绘制调用里的文本/颜色变体，生成动态状态选项 */
+  const roSec = find('.rodata');
+  const roStrings = [];
+  if (roSec && roSec.data) {
+    let cur = '';
+    for (let i = 0; i < roSec.data.length; i++) {
+      const c = roSec.data[i];
+      if (c >= 0x20 && c <= 0x7e) cur += String.fromCharCode(c);
+      else {
+        if (cur.length >= 3 && cur.length <= 40) roStrings.push(cur);
+        cur = '';
+      }
+    }
+    if (cur.length >= 3 && cur.length <= 40) roStrings.push(cur);
+  }
+  function augmentTexts(base) {
+    const out = new Set(base);
+    const add = re => { for (const s of roStrings) if (re.test(s)) out.add(s); };
+    if (base.some(t => /\[LMB\]/.test(t))) add(/\[[^\]]*LMB[^\]]*\]/);
+    if (base.some(t => /\/s \[X\]/.test(t))) add(/\/s \[X\]$/);
+    if (base.some(t => /\[RMB\]/.test(t))) add(/^(ON|OFF).*\[RMB\]$/i);
+    if (base.some(t => /\[Q(?:\/C)?\]/.test(t))) add(/^(OFF|VARY|CONST).*\[Q(?:\/C)?\]/i);
+    if (base.some(t => /^HEAT:/.test(t))) add(/^HEAT:/);
+    return [...out];
+  }
+  function textColor(t, base) {
+    if (/^ECO/i.test(t)) return 'green';
+    if (/^NORMAL/i.test(t)) return 'white';
+    if (/^BURST(?!3)/i.test(t)) return 'yellow';
+    if (/^AUTO/i.test(t)) return 'cyan';
+    if (/^BURST3|^SINGLE/i.test(t)) return 'green';
+    if (/^VARY|^CONST/i.test(t)) return 'green';
+    if (/^ON(|\s)/i.test(t)) return 'green';
+    if (/^OFF/i.test(t)) return 'white';
+    return base != null ? COLORS[base] : undefined;
+  }
   const variants = new Map();
   for (const c of drawCalls) {
     const nameArg = valOf(c, 1);
@@ -506,6 +541,10 @@ function extractDwarfFigures(elf) {
       if (labelMap[t]) return labelMap[t];
       if (t.length <= 10) return t + ' 状态';
     }
+    if (fig.type === 'text') {
+      if (/^HEAT:/i.test(fig.text || '')) return '热量档';
+      return (fig.label || fig.name) + ' 状态';
+    }
     return (fig.label || fig.name) + ' 颜色';
   }
   const states = [];
@@ -515,7 +554,7 @@ function extractDwarfFigures(elf) {
     const list = samePlace;
     const texts = [...new Set(list.map(v => v.text).filter(Boolean))];
     if (fig.type === 'text' && fig.text) texts.push(fig.text);
-    const uniqTexts = [...new Set(texts)];
+    const uniqTexts = augmentTexts([...new Set(texts)]);
     const baseColor = COLORS.indexOf(fig.color);
     const colors = [...new Set(list.map(v => v.color).filter(v => v != null))];
     if (baseColor >= 0) colors.push(baseColor);
@@ -524,17 +563,16 @@ function extractDwarfFigures(elf) {
     if (fig.type === 'text' && uniqTexts.length >= 2) {
       for (const t of uniqTexts) {
         const v = list.find(x => x.text === t);
-        const c = v && v.color != null ? v.color : (t === fig.text ? baseColor : null);
-        let col = c != null ? COLORS[c] : undefined;
-        if (!col && /^(ON|AUTO|SINGLE|BURST|NORMAL|VARY|CONST)/i.test(t) && !/^OFF/i.test(t)) col = 'green';
-        if (!col && /^OFF/i.test(t)) col = 'white';
+        const c = v && v.color != null ? v.color : null;
+        const col = textColor(t, c != null ? c : baseColor);
         options.push({ value: options.length, text: t, color: col });
       }
     } else if (uniqColors.length >= 2 && fig.type !== 'text') {
       for (const c of uniqColors) options.push({ value: options.length, color: COLORS[c] });
     }
     if (options.length < 2) continue;
-    const label = fig.type === 'text' ? (labelFor(fig).replace(/ 颜色$/, '') + (labelFor(fig).endsWith('状态') ? '' : ' 状态')) : labelFor(fig);
+    let label = labelFor(fig);
+    if (fig.type === 'text' && !/状态$/.test(label)) label += ' 状态';
     states.push({ key: 'elf_' + fig.name.replace(/[^A-Za-z0-9_]/g, '_'), label, target: fig.name, options });
   }
   return { figs, states, variants, functionName: dominant, callCount: count, warnings };
