@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130cu">
+<link rel="stylesheet" href="css/style.css?v=20261130cw">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -69,7 +69,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="actionbar">
   <button class="tool-action" id="btnNewProject" title="新建工程 (Ctrl+N)">新建</button>
-  <button class="tool-action" id="btnOpen" title="导入 .json / .rmui / C 工程（C 可多选 .c 与 .h）(Ctrl+O)">导入工程</button>
+  <button class="tool-action" id="btnOpen" title="导入 .json / .rmui / C 工程 / .elf 固件（C 可多选 .c 与 .h）(Ctrl+O)">导入工程</button>
   <button class="tool-action" id="btnSaveNow" title="立即保存到浏览器 (Ctrl+S)">保存</button>
   <div class="menu" id="exportMenu">
     <button class="tool-action" id="btnExport" aria-haspopup="true" aria-expanded="false">导出 ▾</button>
@@ -101,8 +101,8 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   <button class="tool-action" id="btnBgFile" title="替换背景截图">换背景</button>
   <input type="file" id="bgFile" accept="image/*" hidden>
   <span class="actionbar-hint">空格平移 · 滚轮缩放 · Ctrl/Shift 多选</span>
-  <input type="file" id="fileOpen" accept=".json,.rmui,.c,.h" multiple hidden>
-  <input type="file" id="componentFile" accept=".json,.rmuic,.rmuic.json,.c,.h" multiple hidden>
+  <input type="file" id="fileOpen" accept=".json,.rmui,.c,.h,.elf,.axf,.out" multiple hidden>
+  <input type="file" id="componentFile" accept=".json,.rmuic,.rmuic.json,.c,.h,.elf,.axf,.out" multiple hidden>
 </div>
 
 <main class="workspace">
@@ -185,7 +185,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
       <div class="tree-head">
         <h2 class="tree-title">组件 <span class="tree-count" id="presetCount"></span></h2>
         <div class="tree-actions">
-          <button class="tree-btn" id="btnImportComponent" title="导入 .rmuic.json 或 C 代码（可多选 .c/.h）到组件库">导入组件</button>
+          <button class="tree-btn" id="btnImportComponent" title="导入 .rmuic.json、C 代码（可多选 .c/.h）或 ELF 固件到组件库">导入组件</button>
           <button class="tree-btn" id="btnShareComponent" title="保存选中图形到当前工程组件库">分享组件</button>
         </div>
       </div>
@@ -515,17 +515,18 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130cu"></script>
-<script src="js/dynamic.js?v=20261130cu"></script>
-<script src="js/codegen.js?v=20261130cu"></script>
-<script src="js/projects.js?v=20261130cu"></script>
-<script src="js/model.js?v=20261130cu"></script>
-<script src="js/view.js?v=20261130cu"></script>
-<script src="js/presets.js?v=20261130cu"></script>
-<script src="js/shared.js?v=20261130cu"></script>
-<script src="js/clogic.js?v=20261130cu"></script>
-<script src="js/cimport.js?v=20261130cu"></script>
-<script src="js/main.js?v=20261130cu"></script>
-<script src="js/serial.js?v=20261130cu"></script>
+<script src="js/protocol.js?v=20261130cw"></script>
+<script src="js/dynamic.js?v=20261130cw"></script>
+<script src="js/codegen.js?v=20261130cw"></script>
+<script src="js/projects.js?v=20261130cw"></script>
+<script src="js/model.js?v=20261130cw"></script>
+<script src="js/view.js?v=20261130cw"></script>
+<script src="js/presets.js?v=20261130cw"></script>
+<script src="js/shared.js?v=20261130cw"></script>
+<script src="js/clogic.js?v=20261130cw"></script>
+<script src="js/cimport.js?v=20261130cw"></script>
+<script src="js/main.js?v=20261130cw"></script>
+<script src="js/serial.js?v=20261130cw"></script>
+<script src="js/elf.js?v=20261130cw"></script>
 </body>
 </html>

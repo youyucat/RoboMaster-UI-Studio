@@ -1059,8 +1059,22 @@ $('#componentFile')?.addEventListener('change', async e => {
   if (Runner.playing) Runner.stop();
   try {
     const cFiles = files.filter(f => /\.(c|h)$/i.test(f.name));
+    const elfFiles = files.filter(f => /\.(elf|axf|out)$/i.test(f.name));
     let comp;
-    if (cFiles.length) {
+    if (elfFiles.length) {
+      if (files.length !== 1) throw new Error('ELF / AXF 固件请单独导入');
+      const p = RMU.importElf(await readFileBuffer(elfFiles[0]), elfFiles[0].name);
+      const info = p._importInfo || {};
+      comp = {
+        name: elfFiles[0].name.replace(/\.(elf|axf|out)$/i, ''),
+        figs: p.frames.default,
+        source: elfFiles[0].name,
+        desc: `ELF 提取 · ${info.mode || ''}`,
+        warnings: info.warnings || [],
+      };
+      const warn = comp.warnings.length ? `；${comp.warnings[0]}` : '';
+      toast(`已从 ELF 提取 ${comp.figs.length} 个图形${warn}`, warn ? 'error' : 'info');
+    } else if (cFiles.length) {
       if (cFiles.length !== files.length) throw new Error('C 代码导入请只选择 .c / .h 文件');
       const ordered = [...cFiles.filter(f => /\.h$/i.test(f.name)), ...cFiles.filter(f => /\.c$/i.test(f.name))];
       const texts = await Promise.all(ordered.map(readFileText));
@@ -2176,6 +2190,14 @@ function readFileText(file) {
     reader.readAsText(file);
   });
 }
+function readFileBuffer(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
+    reader.readAsArrayBuffer(file);
+  });
+}
 $('#btnOpen').addEventListener('click', () => $('#fileOpen').click());
 $('#fileOpen').addEventListener('change', async e => {
   const files = [...(e.target.files || [])];
@@ -2184,8 +2206,13 @@ $('#fileOpen').addEventListener('change', async e => {
   if (Runner.playing) Runner.stop();
   try {
     const cFiles = files.filter(f => /\.(c|h)$/i.test(f.name));
+    const elfFiles = files.filter(f => /\.(elf|axf|out)$/i.test(f.name));
     let p, base;
-    if (cFiles.length) {
+    if (elfFiles.length) {
+      if (files.length !== 1) throw new Error('ELF / AXF 固件请单独导入');
+      p = RMU.importElf(await readFileBuffer(elfFiles[0]), elfFiles[0].name);
+      base = elfFiles[0].name.replace(/\.(elf|axf|out)$/i, '');
+    } else if (cFiles.length) {
       if (cFiles.length !== files.length) throw new Error('C 代码导入请只选择 .c / .h 文件');
       const ordered = [...cFiles.filter(f => /\.h$/i.test(f.name)), ...cFiles.filter(f => /\.c$/i.test(f.name))];
       const texts = await Promise.all(ordered.map(readFileText));
@@ -2210,7 +2237,10 @@ $('#fileOpen').addEventListener('change', async e => {
     const credit = (info && info.teamName) || team;
     const tail = credit ? ` · 来源 ${credit}` : '';
     const warn = info && info.warnings && info.warnings.length ? `；${info.warnings[0]}` : '';
-    if (info && info.fromC) {
+    if (info && info.fromElf) {
+      const detail = `${info.mode} · 扫描 ${info.sections} 个段`;
+      toast(`已从 ELF 提取为新工程「${rec.name}」：${info.total} 图（${detail}）${warn}；可拖拽/双击编辑`, info.warnings && info.warnings.length ? 'error' : 'info');
+    } else if (info && info.fromC) {
       toast(`已从 C 代码导入为新工程「${rec.name}」：${info.frames} 帧 / ${info.total} 图${tail}${warn}；可拖拽/双击编辑，播放时锁定`, 'info');
     } else if (info && info.placeholders) {
       toast(`已导入为新工程「${rec.name}」：${info.total} 个对象；${info.placeholders} 个缺少坐标，已按网格摆放${tail}`, 'info');
@@ -2220,7 +2250,7 @@ $('#fileOpen').addEventListener('change', async e => {
       toast(`已导入为新工程「${rec.name}」${tail}`, 'info');
     }
   } catch (err) {
-    toast('载入失败: ' + err.message + '（支持 .json / .rmui / C 工程；C 可多选 .c 与 .h）', 'error');
+    toast('载入失败: ' + err.message + '（支持 .json / .rmui / C 工程 / .elf 固件；C 可多选 .c 与 .h）', 'error');
   }
 });
 

@@ -418,6 +418,8 @@ class SerialSession {
 window.SerialDecoder = SerialDecoder;
 window.SerialSession = SerialSession;
 window.decodeSerialPacket = decodePacket;
+RMU.decodeSerialPacket = decodePacket;
+RMU.unpackUiFigure = unpackFigure;
 
 /* ---------------- UI ---------------- */
 function initSerialUI() {

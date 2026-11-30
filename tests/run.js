@@ -14,6 +14,7 @@ require('../js/clogic.js');
 require('../js/cimport.js');
 require('../js/codegen.js');
 require('../js/serial.js');
+require('../js/elf.js');
 
 const RMU = window.RMU;
 const out = [];
@@ -32,6 +33,74 @@ const fixtures = [
   { name: 'I01', type: 'int', x: 900, y: 500, fontSize: 20, value: -42, width: 2, color: 'pink', layer: 2 },
   { name: 'F01', type: 'float', x: 1000, y: 500, fontSize: 20, value: 1.234, width: 2, color: 'orange', layer: 2 },
 ];
+
+/* 生成最小 ELF64 / ELF32 测试固件，.rodata 里放任意字节 */
+function makeElfFixture(rodata, is64) {
+  const str = Buffer.from('\0.rodata\0.shstrtab\0', 'binary');
+  const ehsize = is64 ? 64 : 52;
+  const shentsize = is64 ? 64 : 40;
+  const align = n => (n + 7) & ~7;
+  const roOff = ehsize;
+  const strOff = roOff + rodata.length;
+  const shoff = align(strOff + str.length);
+  const total = shoff + shentsize * 3;
+  const b = Buffer.alloc(total);
+  b.set([0x7f, 0x45, 0x4c, 0x46, is64 ? 2 : 1, 1, 1, 0], 0);
+  b.writeUInt16LE(1, 16);              /* ET_REL */
+  b.writeUInt16LE(is64 ? 62 : 40, 18); /* x86-64 / ARM */
+  b.writeUInt32LE(1, 20);
+  if (is64) {
+    b.writeBigUInt64LE(0n, 24);
+    b.writeBigUInt64LE(0n, 32);
+    b.writeBigUInt64LE(BigInt(shoff), 40);
+    b.writeUInt16LE(64, 52);
+    b.writeUInt16LE(56, 54);
+    b.writeUInt16LE(0, 56);
+    b.writeUInt16LE(64, 58);
+    b.writeUInt16LE(3, 60);
+    b.writeUInt16LE(2, 62);
+  } else {
+    b.writeUInt32LE(0, 24);
+    b.writeUInt32LE(0, 28);
+    b.writeUInt32LE(shoff, 32);
+    b.writeUInt32LE(0, 36);
+    b.writeUInt16LE(52, 40);
+    b.writeUInt16LE(32, 42);
+    b.writeUInt16LE(0, 44);
+    b.writeUInt16LE(40, 46);
+    b.writeUInt16LE(3, 48);
+    b.writeUInt16LE(2, 50);
+  }
+  b.set(rodata, roOff);
+  b.set(str, strOff);
+  const sh = (i, name, type, flags, off, size) => {
+    const base = shoff + i * shentsize;
+    b.writeUInt32LE(name, base);
+    b.writeUInt32LE(type, base + 4);
+    if (is64) {
+      b.writeBigUInt64LE(BigInt(flags), base + 8);
+      b.writeBigUInt64LE(0n, base + 16);
+      b.writeBigUInt64LE(BigInt(off), base + 24);
+      b.writeBigUInt64LE(BigInt(size), base + 32);
+      b.writeUInt32LE(0, base + 40);
+      b.writeUInt32LE(0, base + 44);
+      b.writeBigUInt64LE(1n, base + 48);
+      b.writeBigUInt64LE(0n, base + 56);
+    } else {
+      b.writeUInt32LE(flags, base + 8);
+      b.writeUInt32LE(0, base + 12);
+      b.writeUInt32LE(off, base + 16);
+      b.writeUInt32LE(size, base + 20);
+      b.writeUInt32LE(0, base + 24);
+      b.writeUInt32LE(0, base + 28);
+      b.writeUInt32LE(1, base + 32);
+      b.writeUInt32LE(0, base + 36);
+    }
+  };
+  sh(1, 1, 1, 2, roOff, rodata.length);
+  sh(2, 9, 3, 0, strOff, str.length);
+  return new Uint8Array(b);
+}
 
 test('protocol: 8 类型 1/2/5/7 拆包 + 文本独立包', () => {
   const packets = RMU.frameToPackets(fixtures, 1);
@@ -419,6 +488,59 @@ void client_ui_task(void *pv) {
   assert.deepStrictEqual([out.x, out.x2], [440, 535]);
   RMU.Dynamic.normalize(p.dynamic);
   assert.ok(p.dynamic.signals.some(s => s.id === fig.dyn.signal), '重载后信号丢失');
+});
+
+test('elf: ELF64 整帧提取', () => {
+  const figs = [
+    { name: 'L01', type: 'line', x: 10, y: 20, x2: 200, y2: 20, width: 3, color: 'main', layer: 0 },
+    { name: 'T01', type: 'text', x: 100, y: 100, fontSize: 20, text: 'ELF UI', width: 2, color: 'white', layer: 1 },
+  ];
+  const bytes = RMU.concatFrames(RMU.frameToSerialFrames(figs, 1, 0));
+  const p = RMU.importElf(makeElfFixture(Buffer.from(bytes), true), 'firmware.elf');
+  assert.strictEqual(p.frames.default.length, 2);
+  assert.strictEqual(p.frames.default[0].name, 'L01');
+  assert.strictEqual(p.frames.default[0].type, 'line');
+  const t = p.frames.default.find(f => f.type === 'text');
+  assert.strictEqual(t.text, 'ELF UI');
+  assert.ok(p._importInfo.fromElf);
+  assert.ok(p._importInfo.framesFound >= 2);
+  assert.ok(/整帧/.test(p._importInfo.mode));
+});
+
+test('elf: ELF32 整帧提取', () => {
+  const figs = [{ name: 'R01', type: 'rect', x: 50, y: 60, x2: 150, y2: 120, width: 2, color: 'green', layer: 0 }];
+  const bytes = RMU.concatFrames(RMU.frameToSerialFrames(figs, 1, 0));
+  const p = RMU.importElf(makeElfFixture(Buffer.from(bytes), false), 'arm.axf');
+  assert.strictEqual(p.frames.default.length, 1);
+  assert.strictEqual(p.frames.default[0].name, 'R01');
+  assert.strictEqual(p.frames.default[0].type, 'rect');
+});
+
+test('elf: 无帧头 payload 回退', () => {
+  const figs = [{ name: 'P01', type: 'round', x: 300, y: 300, r: 25, width: 2, color: 'cyan', layer: 0 }];
+  const frame = RMU.frameToSerialFrames(figs, 1, 0)[0];
+  const len = frame[1] | (frame[2] << 8);
+  const payload = Buffer.from(frame.subarray(7, 7 + len));
+  const p = RMU.importElf(makeElfFixture(payload, true), 'payload.elf');
+  assert.strictEqual(p.frames.default.length, 1);
+  assert.strictEqual(p.frames.default[0].name, 'P01');
+  assert.ok(p._importInfo.payloadsFound > 0);
+});
+
+test('elf: 15B 图形表启发式回退', () => {
+  const figs = [
+    { name: 'G01', type: 'rect', x: 10, y: 20, x2: 110, y2: 80, width: 2, color: 'white', layer: 0 },
+    { name: 'G02', type: 'line', x: 120, y: 30, x2: 220, y2: 30, width: 2, color: 'yellow', layer: 0 },
+  ];
+  const frame = RMU.frameToSerialFrames(figs, 1, 0)[0];
+  const raw = Buffer.from(frame.subarray(13, 43));
+  const p = RMU.importElf(makeElfFixture(raw, true), 'table.elf');
+  assert.strictEqual(p.frames.default.length, 2);
+  assert.ok(/启发式/.test(p._importInfo.mode));
+});
+
+test('elf: 非 ELF 文件明确报错', () => {
+  assert.throws(() => RMU.importElf(new Uint8Array([1, 2, 3, 4]), 'bad.elf'), /ELF/);
 });
 
 test('shared: 组件分类写入/读取与非法分类回退', () => {
