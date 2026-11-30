@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130cw">
+<link rel="stylesheet" href="css/style.css?v=20261130cy">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -339,8 +339,10 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
         <div class="serial-quick-actions">
           <button class="btn btn-sm btn-primary" id="serialLoopCurrent">回放当前帧</button>
           <button class="btn btn-sm" id="serialReplayBin">回放 .bin</button>
+          <button class="btn btn-sm" id="serialReplayElf">回放 ELF</button>
           <button class="btn btn-sm" id="serialHexToggle">粘贴 Hex</button>
           <input type="file" id="serialBinFile" accept=".bin,.txt,.hex" hidden>
+          <input type="file" id="serialElfFile" accept=".elf,.axf,.out" hidden>
         </div>
       </div>
       <div class="serial-hexbox" id="serialHexBox" hidden>
@@ -515,18 +517,19 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130cw"></script>
-<script src="js/dynamic.js?v=20261130cw"></script>
-<script src="js/codegen.js?v=20261130cw"></script>
-<script src="js/projects.js?v=20261130cw"></script>
-<script src="js/model.js?v=20261130cw"></script>
-<script src="js/view.js?v=20261130cw"></script>
-<script src="js/presets.js?v=20261130cw"></script>
-<script src="js/shared.js?v=20261130cw"></script>
-<script src="js/clogic.js?v=20261130cw"></script>
-<script src="js/cimport.js?v=20261130cw"></script>
-<script src="js/main.js?v=20261130cw"></script>
-<script src="js/serial.js?v=20261130cw"></script>
-<script src="js/elf.js?v=20261130cw"></script>
+<script src="js/protocol.js?v=20261130cy"></script>
+<script src="js/dynamic.js?v=20261130cy"></script>
+<script src="js/codegen.js?v=20261130cy"></script>
+<script src="js/projects.js?v=20261130cy"></script>
+<script src="js/model.js?v=20261130cy"></script>
+<script src="js/view.js?v=20261130cy"></script>
+<script src="js/presets.js?v=20261130cy"></script>
+<script src="js/shared.js?v=20261130cy"></script>
+<script src="js/clogic.js?v=20261130cy"></script>
+<script src="js/cimport.js?v=20261130cy"></script>
+<script src="js/main.js?v=20261130cy"></script>
+<script src="js/serial.js?v=20261130cy"></script>
+<script src="js/elf.js?v=20261130cy"></script>
+<script src="js/elfdwarf.js?v=20261130cy"></script>
 </body>
 </html>

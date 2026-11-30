@@ -434,6 +434,7 @@ function initSerialUI() {
   const virtualUrl = $('#serialVirtualUrl');
   const serialHint = $('#serialHint');
   const binFile = $('#serialBinFile');
+  const elfFile = $('#serialElfFile');
   const hexBox = $('#serialHexBox');
   const hexInput = $('#serialHexInput');
   const session = new SerialSession({
@@ -753,6 +754,23 @@ function initSerialUI() {
       await replayBytes(bytes, file.name);
     } catch (err) {
       appendLog('error', '回放失败: ' + (err && err.message || err));
+    }
+  });
+  bind('serialReplayElf', () => elfFile.click());
+  elfFile.addEventListener('change', async e => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const p = RMU.importElf(new Uint8Array(await file.arrayBuffer()), file.name);
+      const figs = p.frames.default || [];
+      if (!figs.length) throw new Error('ELF 里没有可回放的图形');
+      const bytes = RMU.concatFrames(RMU.frameToSerialFrames(figs, Model.s.project.robotId, 0));
+      const mode = (p._importInfo && p._importInfo.mode) || 'ELF';
+      appendLog('info', `ELF 提取：${figs.length} 图 · ${mode}`);
+      await replayBytes(bytes, file.name + ' · ELF');
+    } catch (err) {
+      appendLog('error', 'ELF 回放失败: ' + (err && err.message || err));
     }
   });
   bind('serialHexToggle', () => {

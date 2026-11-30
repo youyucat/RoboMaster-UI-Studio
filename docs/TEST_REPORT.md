@@ -12,7 +12,7 @@
 node tests/run.js
 ```
 
-结果：**27/27 通过**
+结果：**28/28 通过**
 
 | 用例 | 结果 |
 |---|---|
@@ -39,7 +39,9 @@ node tests/run.js
 | C 坐标数组状态机 → `geomMap` 几何状态（OFF/AID/LOCK） | PASS |
 | ELF64 / ELF32 完整 0x0301 帧提取 | PASS：CRC8/CRC16 校验，图形/文本恢复 |
 | ELF 无帧头 payload / 15B 图形表回退 | PASS：两条兜底路径均可生成图形 |
-| 真实 ARM Cortex-M4 ELF（arm-none-eabi-gcc 14.2） | PASS：`.rodata` 中 3 图 / 2 包，机器类型 ARM，模式“整帧” |
+| 真实 ARM Cortex-M4 ELF（合成帧） | PASS：`.rodata` 中 3 图 / 2 包，机器类型 ARM，模式“整帧” |
+| 真实工程 ELF + DWARF（RM-JIT-RC current.elf） | PASS：`referee_my_ui_init` 20 图，sl/ac/ss/sd/hb/hx 坐标与状态文本全部对上 |
+| DWARF 初始化调用优先 | PASS：有 DWARF 时不再使用 15B 启发式，避免乱码图形 |
 | 非 ELF 文件 | PASS：明确报错，不崩溃 |
 | 指定初始化与原始 0x0301 字节数组解析 | PASS |
 | `.bin` 帧长与串口帧一致 | PASS |
@@ -82,6 +84,7 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | RM-JIT-RC UI 目录导入 | PASS：6 文件 20 图；播放 25 步 / 20 运行时对象 |
 | ELF 固件作为工程导入 | PASS：`.elf` 创建 3 图工程，工程树/画布/署名提示正常，无控制台异常 |
 | ELF 固件作为组件导入 | PASS：复用同一提取器，打开分类确认框 |
+| 快速测试回放 ELF | PASS：导入 `current.elf` 后直接镜像 20 图，不新建工程 |
 | 播放中导入 C 工程 | PASS：自动停止播放、关闭参考背景、可直接拖拽/双击编辑 |
 | 播放中编辑锁定提示 | PASS：光标 not-allowed + toast「播放中不能编辑」 |
 | 导入文字点击命中区域 | PASS：点击字高中上部可选中并拖拽 |

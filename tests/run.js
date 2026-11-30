@@ -15,6 +15,7 @@ require('../js/cimport.js');
 require('../js/codegen.js');
 require('../js/serial.js');
 require('../js/elf.js');
+require('../js/elfdwarf.js');
 
 const RMU = window.RMU;
 const out = [];
@@ -528,15 +529,30 @@ test('elf: 无帧头 payload 回退', () => {
 });
 
 test('elf: 15B 图形表启发式回退', () => {
-  const figs = [
-    { name: 'G01', type: 'rect', x: 10, y: 20, x2: 110, y2: 80, width: 2, color: 'white', layer: 0 },
-    { name: 'G02', type: 'line', x: 120, y: 30, x2: 220, y2: 30, width: 2, color: 'yellow', layer: 0 },
-  ];
+  const figs = Array.from({ length: 6 }, (_, i) => ({
+    name: 'G0' + (i + 1), type: 'rect', x: 10 + i * 110, y: 20, x2: 100 + i * 110, y2: 80, width: 2, color: 'white', layer: 0,
+  }));
   const frame = RMU.frameToSerialFrames(figs, 1, 0)[0];
-  const raw = Buffer.from(frame.subarray(13, 43));
+  const raw = Buffer.from(frame.subarray(13, 13 + 90));
   const p = RMU.importElf(makeElfFixture(raw, true), 'table.elf');
-  assert.strictEqual(p.frames.default.length, 2);
+  assert.strictEqual(p.frames.default.length, 6);
   assert.ok(/启发式/.test(p._importInfo.mode));
+});
+
+test('elf: DWARF 初始化绘制优先于启发式', () => {
+  const old = RMU.extractDwarfFigures;
+  RMU.extractDwarfFigures = () => ({
+    figs: [{ name: 'D01', type: 'line', x: 10, y: 20, x2: 300, y2: 20, width: 2, color: 'green', layer: 3 }],
+    functionName: 'referee_my_ui_init', callCount: 1, warnings: [],
+  });
+  try {
+    const p = RMU.importElf(makeElfFixture(Buffer.from([1, 2, 3, 4]), true), 'dwarf.elf');
+    assert.strictEqual(p.frames.default.length, 1);
+    assert.strictEqual(p.frames.default[0].name, 'D01');
+    assert.ok(/DWARF/.test(p._importInfo.mode));
+  } finally {
+    if (old) RMU.extractDwarfFigures = old; else delete RMU.extractDwarfFigures;
+  }
 });
 
 test('elf: 非 ELF 文件明确报错', () => {

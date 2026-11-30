@@ -171,11 +171,20 @@ function rawPayloads(elf) {
     const buf = sec.data;
     for (let i = 0; i + 21 <= buf.length; i++) {
       const cid = buf[i] | (buf[i + 1] << 8);
+      const sender = buf[i + 2] | (buf[i + 3] << 8);
+      const receiver = buf[i + 4] | (buf[i + 5] << 8);
+      const headerOk = (sender === 0 && receiver === 0) || (sender >= 1 && sender <= 120 && receiver === sender + 0x100);
+      if (!headerOk) continue;
       if (cid === 0x0110) {
         const u = figureAt(buf, i + 6);
-        if (!u) continue;
+        if (!u || u.operate !== 1) continue;
         const total = 6 + 15 + Math.min(30, u.bLen || 0);
         if (i + total > buf.length) continue;
+        let textOk = true;
+        for (let k = i + 21; k < i + total; k++) {
+          if (buf[k] && (buf[k] < 0x20 || buf[k] > 0x7e)) { textOk = false; break; }
+        }
+        if (!textOk) continue;
         out.push({ data: buf.subarray(i, i + total), contentId: cid, section: sec.name, offset: i });
         if (out.length >= MAX_PAYLOADS) return out;
         i += total - 1;
@@ -188,7 +197,7 @@ function rawPayloads(elf) {
       let ok = true;
       for (let k = 0; k < n; k++) {
         const u = figureAt(buf, i + 6 + k * 15);
-        if (!u) { ok = false; break; }
+        if (!u || u.operate !== 1) { ok = false; break; }
       }
       if (!ok) continue;
       out.push({ data: buf.subarray(i, i + needLen), contentId: cid, section: sec.name, offset: i });
@@ -223,20 +232,23 @@ function figureRuns(elf) {
   const runs = [];
   if (!RMU.unpackUiFigure) return runs;
   for (const sec of elf.sections) {
+    if (!/^\.(rodata|data)$/i.test(sec.name)) continue;
     if (!sec.data || !sec.data.length) continue;
     const buf = sec.data;
-    for (let i = 0; i + 30 <= buf.length; i++) {
+    for (let i = 0; i + 90 <= buf.length; i++) {
       const first = figureAt(buf, i);
       if (!first) continue;
       const figs = [first];
+      const names = new Set([first.name]);
       let j = i + 15;
       while (j + 15 <= buf.length && figs.length < MAX_FIGURES) {
         const u = figureAt(buf, j);
         if (!u) break;
         figs.push(u);
+        names.add(u.name);
         j += 15;
       }
-      if (figs.length >= 2) {
+      if (figs.length >= 6 && names.size >= 4) {
         runs.push({ figs, section: sec.name, offset: i });
         i = j - 1;
       }
@@ -317,12 +329,20 @@ function importElf(input, filename) {
   let frames = fullFrames(elf);
   let payloads = [];
   let runs = [];
+  let dwarf = null;
   let mode = '0x0301 整帧（CRC 校验通过）';
   let mirror = new Map();
 
   if (frames.length) {
     mirror = mirrorFromFrames(frames);
-  } else {
+  } else if (RMU.extractDwarfFigures) {
+    try { dwarf = RMU.extractDwarfFigures(elf); }
+    catch (e) { warnings.push('DWARF 解析失败: ' + (e && e.message || e)); }
+  }
+
+  if (!frames.length && dwarf && dwarf.figs && dwarf.figs.length) {
+    mode = `DWARF 初始化绘制（${dwarf.functionName || 'ui_init'}，${dwarf.callCount || 0} 次）`;
+  } else if (!frames.length) {
     payloads = rawPayloads(elf);
     if (payloads.length) {
       mode = '0x0301 payload（无帧头）';
@@ -331,8 +351,9 @@ function importElf(input, filename) {
     }
   }
 
-  let figs = [...mirror.values()];
-  if (!figs.length) {
+  let figs = dwarf && dwarf.figs && dwarf.figs.length ? dwarf.figs : [...mirror.values()];
+  const hasDebugInfo = elf.sections.some(s => s.name === '.debug_info');
+  if (!figs.length && !hasDebugInfo) {
     runs = figureRuns(elf);
     if (runs.length) {
       mode = '15B 图形结构启发式';
@@ -343,7 +364,10 @@ function importElf(input, filename) {
 
   figs = uniqueFigs(figs);
   if (!figs.length) {
-    throw new Error('ELF 中没有找到可识别的 0x0301 UI 数据。若 UI 是运行时计算/压缩的，ELF 无法静态还原；请用虚拟串口运行固件，或导入 C 源码');
+    const why = hasDebugInfo
+      ? 'ELF 有调试信息，但没有找到可恢复的初始化绘制调用（可能被优化/运行时拼装）'
+      : 'ELF 中没有找到可识别的 0x0301 UI 数据';
+    throw new Error(`${why}。请用虚拟串口运行固件，或导入 C 源码`);
   }
 
   const project = RMU.emptyProject();
@@ -369,6 +393,8 @@ function importElf(input, filename) {
       framesFound: frames.length,
       payloadsFound: payloads.length,
       runsFound: runs.length,
+      dwarfFunction: dwarf && dwarf.functionName || '',
+      dwarfCalls: dwarf && dwarf.callCount || 0,
       mode,
       warnings,
     },
