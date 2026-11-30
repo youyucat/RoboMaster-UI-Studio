@@ -94,6 +94,7 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | GitHub Pages 公开站点导入 | PASS：`youyucat.github.io/RoboMaster-UI-Studio` 载入 `?v=20261130cn`，RoboGrinder 34 图 / 7 C 状态 / 默认 NORM 框坐标 1430 正确，无控制台异常 |
 | 公开站点虚拟串口 | PASS：`?v=20261130cu` HTTPS 页面连接 `ws://127.0.0.1:8785/ws`，90B 帧经 TCP 网桥镜像 2 图元，无异常 |
 | 公开站点快速测试 | PASS：`?v=20261130cu` 直接回放 `.bin`，2 图元上屏、面板自动收起，无控制台异常 |
+| 公开站点 ELF 导入 | PASS：`?v=20261130cw` 导入 `.elf` 创建 2 图工程，模式“整帧”，无控制台异常 |
 | 导入工程 / 导入组件按钮区分 | PASS |
 | 右栏属性独占 + 底部折叠校验/协议 + GitHub Star 入口 | PASS，1280×720 / 1280×560 无横向溢出 |
 | 属性面板滚动不遮挡底部统计 | PASS |
