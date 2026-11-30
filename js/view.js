@@ -586,7 +586,7 @@ const View = {
   },
 
   colorOf(f) {
-    if (f.color === 'main') return RMU.TEAM_RGB[Model.s.project.team];
+    if (f.color === 'main') return RMU.MAIN_RGB;
     if (f.color && f.color[0] === '#') return f.color; /* 自定义 RGB(设计自由色) */
     return RMU.COLOR_RGB[f.color] || '#FFF';
   },

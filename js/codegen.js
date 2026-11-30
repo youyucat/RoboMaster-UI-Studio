@@ -344,7 +344,7 @@ function emitHeader(project, frames, mode, diagnostics) {
   out.push('typedef char rm_ui_figure_size_check[(sizeof(rm_ui_figure_t) == 15) ? 1 : -1];');
   out.push('typedef char rm_ui_text_offset_check[(offsetof(rm_ui_text_t, text) == 15) ? 1 : -1];');
   out.push('');
-  out.push('/* 机器人 ID: 红方 1~10, 蓝方 101~110; 初始化前可修改 */');
+  out.push('/* 机器人 ID: 兵种编号 1~10; 初始化前可修改 */');
   out.push(`extern uint16_t rm_ui_robot_id;`);
   out.push('');
   out.push('/* 用户实现: 把 len 字节写入 UI 串口 */');
@@ -534,7 +534,7 @@ function emitReadme(project, frames, mode, diagnostics) {
   out.push('    HAL_UART_Transmit(&huart6, (uint8_t *)buf, len, 100);');
   out.push('}');
   out.push('```');
-  out.push('3. 初始化前设置 `rm_ui_robot_id`（红方 1~10，蓝方 101~110）。');
+  out.push('3. 初始化前设置 `rm_ui_robot_id`（兵种编号 1~10）。');
   out.push('4. 先 `rm_ui_clear_all()`，再调用某一帧的 `rm_ui_<frame>_init()`。');
   out.push('');
   out.push('## API');

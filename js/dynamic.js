@@ -18,6 +18,13 @@ const DEFAULT_SIGNALS = [
   { id: 'cap', name: '超级电容', min: 0, max: 255, period: 6, wave: 'sine', phase: 0.5, unit: '' },
 ];
 const WAVES = ['sine', 'triangle', 'saw', 'square', 'step'];
+const WAVE_INFO = {
+  sine:     { label: '正弦', hint: '平滑往复；适合热量、功率等缓变量' },
+  triangle: { label: '三角', hint: '线性上升/下降；适合血量、电量等往复量' },
+  saw:      { label: '锯齿', hint: '线性爬升后瞬间归零；适合充能、周期计时' },
+  square:   { label: '方波', hint: '在最小值/最大值之间硬切换；适合开关量' },
+  step:     { label: '步进', hint: '按“步值”列表逐段切换；适合档位、状态机、开关' },
+};
 const EFFECTS = [
   { key: 'x', label: 'X 坐标' },
   { key: 'y', label: 'Y 坐标' },
@@ -123,6 +130,20 @@ function normalizeMap(raw) {
   for (const k of Object.keys(raw).slice(0, 32)) out[k] = text(raw[k], 40);
   return out;
 }
+/* 协议色校验: 红/蓝不是独立枚举, 0x0301 用 main 表示己方色; 自定义 #RGB 保留给设计预览 */
+function normColor(raw) {
+  const s = text(raw, 40);
+  if (!s) return '';
+  if (s[0] === '#') return s;
+  if (s === 'red' || s === 'blue') return 'main';
+  return RMU.COLOR_INDEX[s] !== undefined ? s : 'main';
+}
+function normalizeColorMap(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  for (const k of Object.keys(raw).slice(0, 32)) out[k] = normColor(raw[k]);
+  return out;
+}
 function normalizeDyn(f, project) {
   const d = f && f.dyn && typeof f.dyn === 'object' ? f.dyn : null;
   if (!d) return null;
@@ -136,9 +157,9 @@ function normalizeDyn(f, project) {
     min: num(d.min, -1000000, 1000000, 0),
     max: num(d.max, -1000000, 1000000, 100),
     decimals: num(d.decimals, 0, 3, 0),
-    colors: Array.isArray(d.colors) && d.colors.length ? d.colors.slice(0, 3).map(x => text(x, 16)) : ['green', 'yellow', 'red'],
+    colors: Array.isArray(d.colors) && d.colors.length ? d.colors.slice(0, 3).map(x => normColor(x)) : ['green', 'yellow', 'orange'],
     textMap: normalizeMap(d.textMap),
-    colorMap: normalizeMap(d.colorMap),
+    colorMap: normalizeColorMap(d.colorMap),
   };
 }
 function baseValue(f, effect) {
@@ -166,20 +187,20 @@ function apply(f, project, t) {
   const out = Object.assign({}, f);
   const key = String(Math.round(sigValue));
   if (d.effect === 'color') {
-    if (d.colorMap && typeof d.colorMap[key] === 'string') out.color = d.colorMap[key];
+    if (d.colorMap && typeof d.colorMap[key] === 'string') out.color = normColor(d.colorMap[key]) || 'main';
     else {
-      const colors = Array.isArray(d.colors) && d.colors.length ? d.colors : ['green', 'yellow', 'red'];
+      const colors = Array.isArray(d.colors) && d.colors.length ? d.colors : ['green', 'yellow', 'orange'];
       const idx = n < 1 / 3 ? 0 : n < 2 / 3 ? 1 : 2;
-      out.color = colors[idx] || 'main';
+      out.color = normColor(colors[idx]) || 'main';
     }
     return out;
   }
   if (d.effect === 'state') {
     if (out.type === 'text' && d.textMap && typeof d.textMap[key] === 'string') out.text = d.textMap[key];
-    if (d.colorMap && typeof d.colorMap[key] === 'string') out.color = d.colorMap[key];
+    if (d.colorMap && typeof d.colorMap[key] === 'string') out.color = normColor(d.colorMap[key]) || 'main';
     else if (out.type !== 'text') {
-      const colors = Array.isArray(d.colors) && d.colors.length ? d.colors : ['green', 'yellow', 'red'];
-      out.color = colors[n < 1 / 3 ? 0 : n < 2 / 3 ? 1 : 2] || 'main';
+      const colors = Array.isArray(d.colors) && d.colors.length ? d.colors : ['green', 'yellow', 'orange'];
+      out.color = normColor(colors[n < 1 / 3 ? 0 : n < 2 / 3 ? 1 : 2]) || 'main';
     }
     return out;
   }
@@ -224,5 +245,5 @@ function merge(project, signals) {
   return dyn;
 }
 
-RMU.Dynamic = { DEFAULT_SIGNALS, WAVES, EFFECTS, normalize, ensure, byId, sample, value, apply, timeline, baseValue, normalizeDyn, merge };
+RMU.Dynamic = { DEFAULT_SIGNALS, WAVES, WAVE_INFO, EFFECTS, normalize, ensure, byId, sample, value, apply, timeline, baseValue, normalizeDyn, merge };
 })();

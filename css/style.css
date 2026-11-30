@@ -147,8 +147,6 @@ kbd {
   font-size: 12px;
 }
 .seg-btn + .seg-btn { border-left: 1px solid var(--line); }
-.seg-btn.seg-red.active { background: var(--team-red); color: #fff; }
-.seg-btn.seg-blue.active { background: var(--team-blue); color: #fff; }
 
 /* ============ 通用控件 ============ */
 .btn {
@@ -574,10 +572,6 @@ kbd {
 }
 .swatch:hover { transform: scale(1.12); }
 .swatch.active { outline: 2px solid var(--accent); outline-offset: 1px; }
-.swatch-main { display: inline-flex; }
-.swatch-main i { width: 9px; height: 14px; border-radius: 1px; }
-.swatch-main i:first-child { background: var(--team-red); border-radius: 2px 0 0 2px; }
-.swatch-main i:last-child { background: var(--team-blue); border-radius: 0 2px 2px 0; }
 
 .rgb-row { display: flex; align-items: center; gap: 5px; margin-top: 4px; }
 .rgb-input { width: 28px !important; height: 28px !important; padding: 0 !important; border: 1px solid var(--line-strong) !important; border-radius: var(--r-ctl) !important; background: none !important; cursor: pointer; }
@@ -919,7 +913,51 @@ kbd {
   flex-direction: column;
   min-height: 140px;
   overflow: hidden;
+  flex: 1;
 }
+.panel-props .prop-panel { flex: 1; min-height: 0; overflow-y: auto; }
+
+/* 校验 / 协议统计: 折叠总结在右栏底部 */
+.diag-dock { flex: none; display: flex; flex-direction: column; gap: 5px; }
+.diag-mini {
+  background: var(--bg-panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  overflow: hidden;
+}
+.diag-summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.diag-summary::-webkit-details-marker { display: none; }
+.diag-line { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; font-size: 10px; color: var(--text-low); }
+.diag-line b { color: var(--text-mid); font-family: var(--font-data); font-weight: 500; font-size: 10px; }
+.diag-sep { color: var(--line-strong); }
+.diag-metrics { display: flex; gap: 7px; flex-wrap: wrap; color: var(--text-low); font-family: var(--font-data); font-size: 9.5px; }
+.diag-metrics b { color: var(--text-mid); font-weight: 500; }
+.diag-mini[open] .diag-summary { border-bottom: 1px solid var(--line); }
+.diag-body { padding: 6px 8px; max-height: min(220px, 28vh); overflow-y: auto; }
+.diag-body .check-list { max-height: none; }
+.github-star {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  background: var(--bg-panel);
+  color: var(--text-mid);
+  font-size: 10.5px;
+  line-height: 1.3;
+  text-decoration: none;
+}
+.github-star svg { flex: none; color: var(--warn); }
+.github-star:hover { color: var(--text-hi); border-color: var(--accent); background: var(--accent-dim); }
+
 .side-right .prop-panel {
   flex: 1;
   min-height: 0;
@@ -1169,7 +1207,7 @@ kbd {
 .library-panel .preset-source { margin-bottom: 5px; }
 
 /* 右栏收窄, 画布增宽 */
-.side-right { width: 240px; padding: 8px; gap: 7px; overflow-y: auto; }
+.side-right { width: 240px; padding: 8px; gap: 7px; overflow: hidden; }
 .side-right .panel { padding: 8px; }
 .side-right .panel-title { font-size: 11px; margin-bottom: 6px; }
 .side-right .panel-sub { font-size: 10px; }
@@ -1443,6 +1481,9 @@ kbd {
 .dyn-section .field input[type="number"] { min-width: 0; }
 .dyn-section .field input[type="number"] + input[type="number"] { margin-left: 4px; }
 .dyn-hint { margin: 1px 0; font-size: 10.5px; }
+.state-btns { display: flex; flex: 1; min-width: 0; gap: 4px; }
+.state-btns .btn { flex: 1; min-width: 0; padding: 0 5px; font-size: 11px; }
+.state-now { margin: 1px 0 2px; color: var(--text-low); font-size: 10px; line-height: 1.35; }
 
 /* 项目动态逻辑弹窗 */
 .modal-logic { width: min(760px, calc(100vw - 32px)); }
@@ -1450,7 +1491,7 @@ kbd {
 .logic-signals { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow-y: auto; }
 .logic-row {
   display: grid;
-  grid-template-columns: minmax(76px, 1.2fr) 52px 52px 52px 68px 42px 78px 52px 22px;
+  grid-template-columns: minmax(72px, 1.2fr) 48px 48px 48px 86px 40px 78px 48px 22px;
   align-items: center;
   gap: 4px;
 }
@@ -1475,7 +1516,7 @@ kbd {
 .logic-del { display: inline-flex; align-items: center; justify-content: center; }
 .logic-actions { display: flex; gap: 7px; justify-content: flex-end; margin-top: 2px; }
 @media (max-width: 700px) {
-  .logic-row { grid-template-columns: 1.2fr 1fr 1fr 1fr 1fr 1fr 1.3fr 1fr 22px; }
+  .logic-row { grid-template-columns: 1.1fr 1fr 1fr 1fr 1.2fr 0.9fr 1.2fr 1fr 22px; }
   .logic-head { display: none; }
 }
 
@@ -1562,3 +1603,15 @@ kbd {
 .draw-width { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--text-low); font-size: 10px; }
 .draw-width input { flex: 1; accent-color: var(--accent); }
 .draw-width b { width: 18px; text-align: right; color: var(--text-mid); font-family: var(--font-data); font-size: 10px; font-weight: 400; }
+
+/* 波形说明 */
+.logic-wave-help {
+  margin: 0;
+  padding: 7px 9px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+  background: var(--bg-panel-2);
+  color: var(--text-low);
+  font-size: 10.5px;
+  line-height: 1.6;
+}

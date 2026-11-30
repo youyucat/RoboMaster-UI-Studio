@@ -12,7 +12,7 @@
 node tests/run.js
 ```
 
-结果：**9/9 通过**
+结果：**12/12 通过**
 
 | 用例 | 结果 |
 |---|---|
@@ -22,19 +22,22 @@ node tests/run.js
 | 动态 sine 0/50/100% → 绑定 min/max | PASS |
 | 动态 timeline / 文本效果 | PASS |
 | step 状态序列 / 文本颜色映射 / 固定注入 | PASS |
-| `.rmui` 导出/导入保留 meta 与图形 | PASS |
+| `.rmui` 导出/导入保留 meta 与图形，不再写红蓝方字段 | PASS |
+| 工程不含 team 字段；兵种编号仅 1~10 | PASS |
+| 五种波形均有中文标签与用途说明 | PASS |
+| 摩擦轮开关灯预设：0/1 信号 + main/green 状态映射 | PASS |
 | 静态/动态 C 文件齐全 | PASS |
 | `.bin` 帧长与串口帧一致 | PASS |
 
 ## 2. C 代码编译
 
-使用 `Project.reconstructed.rmui`（42 + 3 对象，两帧）生成静态/动态代码：
+使用 8 类型回归样例工程生成静态/动态代码（含 main 色、文本、整数、浮点）：
 
 ```bash
 gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 ```
 
-结果：**静态 / 动态均通过**。生成的 C 头注释包含战队/来源；`.rmui` meta 保留；`.bin` 1080B（两帧）。
+结果：**静态 / 动态均通过**（`gcc -std=c11 -Wall -Wextra -Werror`）。生成的 C 头注释包含战队/来源；`.rmui` meta 保留。
 
 ## 3. 浏览器功能回归
 
@@ -51,7 +54,12 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | 刷新持久化 | PASS，工程/帧/动态数据保留；`.bak` 存在 |
 | 画布内联文字（Enter/Esc/撤销） | PASS |
 | 动态绑定播放（y2 250→335→420） | PASS |
-| 动态逻辑弹窗打开/信号列表 | PASS |
+| 动态逻辑弹窗打开/信号列表/波形中文说明 | PASS |
+| 「+ 开关」创建 0/1 信号并绑定当前图形 | PASS，固定关=己方色预览、固定开=绿、自动恢复循环 |
+| 「摩擦轮开关灯」预设插入 | PASS，自动选中灯珠，信号 main/green，播放红→绿 |
+| 机器人兵种选择（1~10，无红蓝方） | PASS，旧蓝方 ID 自动归一 |
+| 右栏属性独占 + 底部折叠校验/协议 + GitHub Star 入口 | PASS，1280×720 / 1280×560 无横向溢出 |
+| 属性面板滚动不遮挡底部统计 | PASS |
 | C 编辑器打开/编辑/保存/优先导出 | PASS（测试后已清理自定义代码） |
 | 串口回环自检 | PASS：当前帧 42 图 / 12 包 / 990B；固定样例 8 图 / 3 包 / 195B |
 | 组件导出/导入/共享索引 fixture | PASS（fixture 已清理） |
@@ -87,4 +95,4 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 - GitHub 仓库：https://github.com/youyucat/RoboMaster-UI-Studio
 - GitHub Pages：https://youyucat.github.io/RoboMaster-UI-Studio/
 - Pages 已按 `main` 分支根目录构建成功（HTTP 200）；入口、CSS、JS、`shared/index.json`、介绍帖 docx 均可访问。
-- 公开站点实际加载：标题正确、`Model`/`ProjectStore` 初始化、43 个预设、共享索引请求成功、控制台零未捕获异常。
+- 公开站点实际加载：标题正确、`Model`/`ProjectStore` 初始化、44 个预设、共享索引请求成功、控制台零未捕获异常。

@@ -37,7 +37,8 @@ RMU.COLORS = [
 ];
 RMU.COLOR_INDEX = {}; RMU.COLORS.forEach((c,i)=>RMU.COLOR_INDEX[c.key]=i);
 RMU.COLOR_RGB = {}; RMU.COLORS.forEach(c=>RMU.COLOR_RGB[c.key]=c.rgb);
-RMU.TEAM_RGB = { red:'#FF4546', blue:'#2FA8DF' };
+/* main 是己方色: 协议只发枚举 0, 实际红/蓝由客户端决定; 设计器用固定色示意 */
+RMU.MAIN_RGB = '#FF4546';
 
 RMU.OPERATES = [null, 'add', 'update', 'remove'];
 
@@ -58,20 +59,18 @@ RMU.LIMITS = {
   bytesPerSec: 3720,    // 1000ms 字节预算(雷达/哨兵 5120)
 };
 
-/* 机器人 ID 编号(附录二) */
+/* 机器人兵种编号(附录二)。设计器不区分红蓝方: main 色由客户端按己方颜色渲染。 */
 RMU.ROBOT_IDS = [
-  { id: 1,   label: '红方 英雄' },  { id: 2,   label: '红方 工程' },
-  { id: 3,   label: '红方 步兵3' }, { id: 4,   label: '红方 步兵4' },
-  { id: 5,   label: '红方 步兵5' }, { id: 6,   label: '红方 空中' },
-  { id: 7,   label: '红方 哨兵' },  { id: 9,   label: '红方 飞镖' },
-  { id: 10,  label: '红方 雷达' },
-  { id: 101, label: '蓝方 英雄' },  { id: 102, label: '蓝方 工程' },
-  { id: 103, label: '蓝方 步兵3' }, { id: 104, label: '蓝方 步兵4' },
-  { id: 105, label: '蓝方 步兵5' }, { id: 106, label: '蓝方 空中' },
-  { id: 107, label: '蓝方 哨兵' },  { id: 109, label: '蓝方 飞镖' },
-  { id: 110, label: '蓝方 雷达' },
+  { id: 1,  label: '英雄' },
+  { id: 2,  label: '工程' },
+  { id: 3,  label: '步兵 3' },
+  { id: 4,  label: '步兵 4' },
+  { id: 5,  label: '步兵 5' },
+  { id: 6,  label: '空中' },
+  { id: 7,  label: '哨兵' },
+  { id: 9,  label: '飞镖' },
+  { id: 10, label: '雷达' },
 ];
-RMU.robotTeam = id => id < 100 ? 'red' : 'blue';
 
 /* ---------- CRC(表与算法同南航实现, 逐字节一致) ---------- */
 const CRC8_TAB = [
@@ -433,7 +432,7 @@ RMU.exportRmui = function(project) {
       }
       const name = (f.label && String(f.label).trim()) ? String(f.label) : f.name;
       const group = (f.group && String(f.group).trim()) ? String(f.group) : 'Ungroup';
-      const base = { id: idc++, name, layer: f.layer, group, team: project.team === 'blue' ? 'blue' : 'red', color: colorKey };
+      const base = { id: idc++, name, layer: f.layer, group, color: colorKey };
       let o;
       switch (f.type) {
         case 'line':   o = { ...base, type:'UiLine',   x:f.x, y:f.y, x2:f.x2, y2:f.y2, lineWidth:f.width }; break;
@@ -594,7 +593,6 @@ RMU.emptyProject = function() {
     frames: { 'default': [] },
     cur: 'default',
     robotId: 1,
-    team: 'red',
     bg: { enabled: true, opacity: 0.45, custom: null }, /* 客户端画面背景 */
     meta: { teamName: '', source: '', note: '' }, /* 战队/来源署名, 写入 json/rmui/C 注释 */
   };

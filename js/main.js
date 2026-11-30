@@ -662,8 +662,6 @@ function renderCredit() {
   }
 }
 function renderMeta() {
-  $('#teamRed').classList.toggle('active', Model.s.project.team === 'red');
-  $('#teamBlue').classList.toggle('active', Model.s.project.team === 'blue');
   const sel = $('#robotId');
   if (!sel.options.length) {
     for (const r of RMU.ROBOT_IDS) {
@@ -673,9 +671,6 @@ function renderMeta() {
     }
   }
   sel.value = Model.s.project.robotId;
-  const team = RMU.robotTeam(Model.s.project.robotId);
-  if (team !== Model.s.project.team) Model.s.project.team = team;
-  renderMeta._team = Model.s.project.team;
   renderCredit();
 }
 function openCreditModal() {
@@ -724,7 +719,11 @@ function renderLogicRows() {
     const period = el('input'); period.className = 'logic-input'; period.type = 'number'; period.value = sig.period; period.min = '0.2'; period.step = '0.1';
     const wave = el('select'); wave.className = 'select logic-wave';
     for (const w of RMU.Dynamic.WAVES) {
-      const o = document.createElement('option'); o.value = w; o.textContent = w;
+      const info = RMU.Dynamic.WAVE_INFO[w] || {};
+      const o = document.createElement('option');
+      o.value = w;
+      o.textContent = info.label ? `${info.label} ${w}` : w;
+      o.title = info.hint || '';
       wave.appendChild(o);
     }
     wave.value = sig.wave;
@@ -755,6 +754,11 @@ function openLogicModal() {
   RMU.Dynamic.ensure(Model.s.project);
   logicDraft = JSON.parse(JSON.stringify(Model.s.project.dynamic.signals));
   $('#logicBindCount').textContent = `${logicBindings()} 绑定`;
+  const info = RMU.Dynamic.WAVE_INFO || {};
+  const help = $('#logicWaveHelp');
+  if (help) help.textContent = '波形说明：' + RMU.Dynamic.WAVES
+    .map(w => `${w} ${(info[w] && info[w].label) || ''} — ${(info[w] && info[w].hint) || ''}`)
+    .join('；') + '。周期 = 一轮秒数；固定值 = 模拟串口当前状态。';
   renderLogicRows();
   openModal('#modalLogic');
 }
@@ -790,6 +794,11 @@ function applyLogicFromDraft() {
 }
 $('#logicAdd')?.addEventListener('click', () => {
   logicDraft.push({ id: 'sig_' + Date.now().toString(36), name: '新信号', min: 0, max: 100, period: 4, wave: 'sine', steps: [0, 100], unit: '', phase: 0 });
+  renderLogicRows();
+});
+$('#logicAddSwitch')?.addEventListener('click', () => {
+  const n = logicDraft.filter(s => /^switch_/.test(s.id)).length + 1;
+  logicDraft.push({ id: 'switch_' + Date.now().toString(36), name: '开关 ' + n, min: 0, max: 1, period: 4, wave: 'step', steps: [0, 1], unit: '', phase: 0 });
   renderLogicRows();
 });
 $('#logicSave')?.addEventListener('click', () => {
@@ -883,11 +892,8 @@ $('#componentFile')?.addEventListener('change', e => {
   e.target.value = '';
 });
 
-$('#teamRed').addEventListener('click', () => Model.setTeam('red'));
-$('#teamBlue').addEventListener('click', () => Model.setTeam('blue'));
 $('#robotId').addEventListener('change', e => {
   Model.setRobotId(+e.target.value);
-  Model.setTeam(RMU.robotTeam(+e.target.value));
 });
 
 /* ============ 工具 ============ */
@@ -1112,6 +1118,10 @@ function openPresetModal(p) {
       Model.scheduleSave();
       Model.emit({ meta: true });
     }
+    if (p.selectRole) {
+      const target = figs.find(f => f._role === p.selectRole);
+      if (target && target.name) Model.select([target.name]);
+    }
     toast(p.analysis
       ? `已套用「${p.name}」${figs.length} 个对象 · 按功能分组，Ctrl+Z 可撤销`
       : `已插入「${p.name}」(${figs.length} 个图形)`);
@@ -1288,14 +1298,14 @@ function defaultDynFor(f) {
     min: base,
     max: base + 100,
     decimals: 0,
-    colors: ['green', 'yellow', 'red'],
+    colors: ['green', 'yellow', 'orange'],
   };
 }
 function buildDynSection(f) {
   const sigs = RMU.Dynamic.ensure(Model.s.project).signals;
   const d = RMU.Dynamic.normalizeDyn(f, Model.s.project) || defaultDynFor(f);
   const details = el('details', 'prop-section dyn-section');
-  if (d.enabled) details.open = true;
+  details.open = true;
   const sum = el('summary', 'dyn-summary', `动态绑定 <span class="panel-sub">${d.enabled ? 'ON' : 'OFF'}</span>`);
   details.appendChild(sum);
   const update = patch => {
@@ -1324,6 +1334,26 @@ function buildDynSection(f) {
   sigSel.value = d.signal;
   sigSel.addEventListener('change', () => update({ signal: sigSel.value }));
   sigRow.appendChild(sigSel);
+  const quick = el('button', 'btn btn-sm', '+ 开关');
+  quick.type = 'button';
+  quick.title = '新建一个 0/1 开关信号并绑定当前图形';
+  quick.addEventListener('click', () => {
+    const dyn = RMU.Dynamic.ensure(Model.s.project);
+    if (dyn.signals.length >= 16) { toast('信号已达 16 个上限，请先在动态逻辑中删除不用的信号', 'error'); return; }
+    const n = dyn.signals.filter(x => /^switch_/.test(x.id)).length + 1;
+    const id = 'switch_' + Date.now().toString(36);
+    const sig = RMU.Dynamic.normalize({ signals: [{ id, name: '开关 ' + n, min: 0, max: 1, period: 4, wave: 'step', steps: [0, 1], unit: '' }] }).signals[0];
+    Model.pushHistory();
+    dyn.signals.push(sig);
+    const next = {
+      enabled: true, signal: id, effect: 'state', min: 0, max: 1, decimals: 0,
+      colorMap: { 0: 'main', 1: 'green' },
+      textMap: f.type === 'text' ? { 0: 'OFF', 1: 'ON' } : undefined,
+    };
+    Model.updateFigure(f.name, { dyn: next });
+    Model.scheduleSave();
+  });
+  sigRow.appendChild(quick);
   details.appendChild(sigRow);
 
   const effRow = el('div', 'field');
@@ -1336,11 +1366,18 @@ function buildDynSection(f) {
     effSel.appendChild(o);
   }
   effSel.value = d.effect;
-  effSel.addEventListener('change', () => update({ effect: effSel.value }));
+  effSel.addEventListener('change', () => {
+    const patch = { effect: effSel.value };
+    if (effSel.value === 'state') {
+      if (!d.colorMap) patch.colorMap = { 0: 'main', 1: 'green' };
+      if (f.type === 'text' && !d.textMap) patch.textMap = { 0: 'OFF', 1: 'ON' };
+    }
+    update(patch);
+  });
   effRow.appendChild(effSel);
   details.appendChild(effRow);
 
-  if (d.effect === 'text' || d.effect === 'state') {
+  if (d.effect === 'text' || (d.effect === 'state' && f.type === 'text')) {
     const mapRow = el('div', 'field');
     mapRow.appendChild(el('span', null, '状态文本'));
     const mapIn = el('input');
@@ -1376,8 +1413,73 @@ function buildDynSection(f) {
   range.append(minIn, maxIn);
   details.appendChild(range);
 
+  if (d.effect === 'state') {
+    const cmap = d.colorMap || {};
+    const colorSuffix = val => {
+      const key = cmap[String(val)];
+      if (!key) return '';
+      if (key === 'main') return ' / 己方';
+      const c = RMU.COLORS.find(x => x.key === key);
+      return ' / ' + (c ? c.label.replace('色', '') : key);
+    };
+    const stateRow = el('div', 'field state-row');
+    stateRow.appendChild(el('span', null, '状态'));
+    const stateBtns = el('div', 'state-btns');
+    const b0 = el('button', 'btn btn-sm btn-toggle', '关' + colorSuffix(0)); b0.type = 'button';
+    const b1 = el('button', 'btn btn-sm btn-toggle', '开' + colorSuffix(1)); b1.type = 'button';
+    const follow = el('button', 'btn btn-sm btn-toggle', '自动'); follow.type = 'button';
+    follow.title = '跟随信号：清除固定值，播放时按步值自动切换';
+    const status = el('p', 'prop-placeholder state-now');
+    const current = () => {
+      const ov = Model.s.project.dynamic && Model.s.project.dynamic.overrides;
+      if (!ov || !Object.prototype.hasOwnProperty.call(ov, d.signal)) return null;
+      const v = Number(ov[d.signal]);
+      return Number.isFinite(v) ? v : null;
+    };
+    const paint = () => {
+      const cur = current();
+      b0.classList.toggle('active', cur === 0);
+      b1.classList.toggle('active', cur === 1);
+      follow.classList.toggle('active', cur === null);
+      b0.setAttribute('aria-pressed', String(cur === 0));
+      b1.setAttribute('aria-pressed', String(cur === 1));
+      follow.setAttribute('aria-pressed', String(cur === null));
+      if (cur === null) status.textContent = '自动：播放时按步值循环切换（0 → 关，1 → 开）';
+      else status.textContent = '固定：' + (cur === 0 ? '关' : cur === 1 ? '开' : '值 ' + cur) + '，所有绑定此开关的图形同步';
+    };
+    const setState = val => {
+      RMU.Dynamic.ensure(Model.s.project);
+      Model.pushHistory();
+      Model.s.project.dynamic.overrides = Object.assign({}, Model.s.project.dynamic.overrides || {}, { [d.signal]: val });
+      Model.scheduleSave();
+      Model.emit({ meta: true });
+      paint();
+      toast('状态已固定为 ' + (val ? '开' : '关') + '，按播放查看', 'info');
+    };
+    const clearState = () => {
+      RMU.Dynamic.ensure(Model.s.project);
+      const ov = Object.assign({}, Model.s.project.dynamic.overrides || {});
+      if (!Object.prototype.hasOwnProperty.call(ov, d.signal)) return;
+      Model.pushHistory();
+      delete ov[d.signal];
+      Model.s.project.dynamic.overrides = ov;
+      Model.scheduleSave();
+      Model.emit({ meta: true });
+      paint();
+      toast('已恢复自动切换，播放时按步值轮换', 'info');
+    };
+    b0.addEventListener('click', () => setState(0));
+    b1.addEventListener('click', () => setState(1));
+    follow.addEventListener('click', clearState);
+    stateBtns.append(b0, b1, follow);
+    stateRow.appendChild(stateBtns);
+    details.appendChild(stateRow);
+    details.appendChild(status);
+    paint();
+  }
+
   const hint = el('p', 'prop-placeholder dyn-hint', d.effect === 'state'
-    ? '按信号值切换状态文本/颜色，不做连续插值。'
+    ? '按信号值切换颜色（文本图形同时切换文本）；main = 己方色，实际颜色由客户端决定；也可在颜色映射里改成固定协议色。'
     : d.effect === 'text'
       ? '文本效果按信号实时数值显示；最小/最大不参与文本格式化。'
       : d.effect === 'color'
@@ -1424,8 +1526,8 @@ function buildSwatches(box, getCur, onPick) {
   box.innerHTML = '';
   const mainBtn = el('button', 'swatch swatch-main' + (getCur() === 'main' ? ' active' : ''));
   mainBtn.type = 'button';
-  mainBtn.title = 'Main(己方颜色, 红蓝自适应)';
-  mainBtn.innerHTML = '<i></i><i></i>';
+  mainBtn.title = 'Main(己方色): 协议只发枚举 0, 实际颜色由客户端按己方颜色渲染';
+  mainBtn.style.background = RMU.MAIN_RGB;
   mainBtn.addEventListener('click', () => onPick('main'));
   box.appendChild(mainBtn);
   for (const c of RMU.COLORS.slice(1)) {
@@ -1504,7 +1606,7 @@ function renderPresetThumb(canvas, p) {
     const oy = (H + bh) / 2 + y0 * s;
     const toScreen = (x, y) => [ox + x * s, oy - y * s];
     for (const f of figs) {
-      const color = f.color === 'main' ? RMU.TEAM_RGB[Model.s.project.team] : RMU.COLOR_RGB[f.color];
+      const color = f.color === 'main' ? RMU.MAIN_RGB : RMU.COLOR_RGB[f.color];
       View.drawShape(ctx, f, toScreen, s, color || '#FFF');
     }
   } catch (e) { /* 缩略图失败不打断列表 */ }
@@ -2382,7 +2484,7 @@ $('#helpBody').innerHTML = `
 <tr><td class="mono">6 整数</td><td>位置+字号+值</td><td>32 位有符号整数</td></tr>
 <tr><td class="mono">7 字符</td><td>位置+字号+内容</td><td>≤30 字节 ASCII; 字号字段 = 字号/10</td></tr></table>
 <h3>颜色 (9 种, 0~8)</h3>
-<p>main(己方红蓝自适应) · 黄 · 绿 · 橙 · 紫 · 粉 · 青 · 黑 · 白。仿真器的渲染色即协议实测色。</p>
+<p>main(己方色) · 黄 · 绿 · 橙 · 紫 · 粉 · 青 · 黑 · 白。设计器不区分红蓝方：main 只发协议枚举 0，实际红/蓝由客户端按己方颜色渲染；仿真器用固定色示意。其余渲染色即协议实测色。</p>
 <h3>工程署名 / 来源</h3>
 <p>点击顶栏战队名, 或 导出 → 工程署名…, 填写战队 / 作者 / 备注。信息写入工程 <span class="mono-x">meta</span>,
 随 .json / .rmui 导出, 并写入生成的 C 代码头注释与 README; <b>不进入 0x0301 协议数据</b>。
@@ -2407,10 +2509,6 @@ From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像�
 <li>每层图形名唯一(修改/删除按名称索引); 建议每层 ≤7 图</li>
 <li>推荐节奏: 每 100ms 发一包 — 播放演示即按此节奏</li>
 </ul>
-<h3>战队整机预设 / 组件说明</h3>
-<p>组件库顶部的「山海Mas 底盘 UI」是河北工业大学山海Mas战队的整屏预设。点开卡片可看分区说明与源码依据；
-「一键套用」按功能分成准星、姿态、超电、按键等组件组，选中任一图形时属性面板会显示该对象的用途。默认取按键空闲态，
-勾选「按键激活态」可查看 Q/G/C/视觉的粗环状态。</p>
 <h3>图层拖拽 / 内联文字</h3>
 <p>在「图层」页签把图形行拖到另一个 <span class="mono-x">LAYER</span> 可直接改图层；多选时拖动会移动整组选中项。
 在画布上双击文字对象进入内联编辑，<kbd>Enter</kbd> 提交、<kbd>Esc</kbd> 取消；两者都可 <kbd>Ctrl+Z</kbd> 撤销。</p>
@@ -2419,6 +2517,7 @@ From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像�
 <p>工程与帧行：单击选中，<kbd>F2</kbd> 或双击改名，<kbd>Enter</kbd> 打开；删除按钮在行尾悬停出现。导入总是新增工程，不覆盖当前设计。</p>
 <h3>动态 UI / C 代码</h3>
 <p>选中图形 → 属性面板「动态绑定」启用信号与效果；可填「状态文本 / 状态颜色」映射（如 0:OFF, 1:ON）。工程树「动态逻辑」编辑信号波形/周期/范围、step 步值和固定注入值，保存后播放即可联动。</p>
+<p>波形：<b>sine</b> 正弦平滑往复(热量/功率)；<b>triangle</b> 三角线性升降(血量/电量)；<b>saw</b> 锯齿爬升后归零(充能/计时)；<b>square</b> 方波在最小/最大间硬切(开关)；<b>step</b> 步进按「步值」逐段切换(档位/状态机)。周期是一轮秒数，固定值用于模拟串口当前状态。</p>
 <p>工程树「C 代码」打开工程内编辑器：可改 <span class="mono-x">rm_ui.h / rm_ui.c / README / CMakeLists</span>，保存后导出优先使用工程内版本；「重新生成」按当前设计覆盖草稿。</p>
 <h3>快捷键</h3>
 <p><kbd>V</kbd> 选择 <kbd>L</kbd> 直线 <kbd>R</kbd> 矩形 <kbd>C</kbd> 圆 <kbd>E</kbd> 椭圆 <kbd>A</kbd> 弧 <kbd>T</kbd> 字符 <kbd>I</kbd> 整数 <kbd>F</kbd> 浮点 ·

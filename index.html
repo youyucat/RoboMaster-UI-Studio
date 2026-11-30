@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130bb">
+<link rel="stylesheet" href="css/style.css?v=20261130bk">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -46,11 +46,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   </nav>
 
   <div class="menubar-right">
-    <div class="seg" role="group" aria-label="队伍颜色">
-      <button class="seg-btn seg-red" id="teamRed" title="红方视角">红</button>
-      <button class="seg-btn seg-blue" id="teamBlue" title="蓝方视角">蓝</button>
-    </div>
-    <select id="robotId" class="select" aria-label="机器人 ID"></select>
+    <select id="robotId" class="select" aria-label="机器人兵种"></select>
     <button class="btn btn-primary" id="btnPlay" title="动态仿真: 组件跟随模拟信号联动 (P)">
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1.5 L10.5 6 L2 10.5 Z" fill="currentColor"/></svg>
       播放
@@ -209,26 +205,28 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
   </section>
 
-  <!-- 右栏: 属性 / 校验 -->
+  <!-- 右栏: 属性独占; 校验/协议折叠在底部 -->
   <aside class="side side-right">
-    <section class="panel panel-grow">
+    <section class="panel panel-grow panel-props">
       <h2 class="panel-title">属性 <span class="panel-sub" id="propTarget">未选中</span></h2>
       <div id="propPanel" class="prop-panel">
         <p class="prop-placeholder">选中图形后在此编辑协议字段。<br>拖拽画布手柄可实时调整端点 / 半径 / 角度。</p>
       </div>
     </section>
-    <section class="panel">
-      <h2 class="panel-title">校验 <span class="panel-sub" id="checkCount">0 错误 · 0 警告</span></h2>
-      <div id="checkList" class="check-list"><p class="prop-placeholder">协议约束: 名称 3 字节 ASCII · 坐标 0~2047 · 每层 ≤7 图 · 字符 ≤30 字节</p></div>
-    </section>
-    <section class="panel">
-      <h2 class="panel-title">协议统计 <span class="panel-sub" id="protoStat">—</span></h2>
-      <div class="proto-rows" id="protoRows">
-        <div class="proto-row"><span>图形</span><b id="stFig">0</b></div>
-        <div class="proto-row"><span>串口包</span><b id="stPkt">0</b></div>
-        <div class="proto-row"><span>本帧字节</span><b id="stBytes">0</b></div>
-        <div class="proto-row"><span>频率预算</span><b id="stBudget">30Hz / 3720B·s</b></div>
-      </div>
+    <section class="diag-dock" aria-label="校验与协议统计">
+      <details class="diag-mini">
+        <summary class="diag-summary">
+          <span class="diag-line"><span>校验</span><b id="checkCount">0 错误 · 0 警告</b><span class="diag-sep">/</span><span>协议</span><b id="protoStat">—</b></span>
+          <span class="diag-metrics"><span><b id="stFig">0</b> 图</span><span><b id="stPkt">0</b> 包</span><span id="stBytes">0 B</span><span id="stBudget">30Hz / 3720B·s</span></span>
+        </summary>
+        <div class="diag-body">
+          <div id="checkList" class="check-list"><p class="prop-placeholder">协议约束: 名称 3 字节 ASCII · 坐标 0~2047 · 每层 ≤7 图 · 字符 ≤30 字节</p></div>
+        </div>
+      </details>
+      <a class="github-star" href="https://github.com/youyucat/RoboMaster-UI-Studio" target="_blank" rel="noopener noreferrer" title="在 GitHub 上为 RoboMaster UI-Studio 点 Star">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 1.6 L10 5.7 L14.5 6.3 L11.2 9.4 L12 13.9 L8 11.8 L4 13.9 L4.8 9.4 L1.5 6.3 L6 5.7 Z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>
+        <span>去 GitHub 给项目点个免费的小星星</span>
+      </a>
     </section>
   </aside>
 </main>
@@ -411,6 +409,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
       <h2>项目动态逻辑 <span class="serial-state" id="logicBindCount">0 绑定</span></h2>
       <div class="modal-head-actions">
         <button class="btn btn-sm" id="logicAdd">添加信号</button>
+        <button class="btn btn-sm" id="logicAddSwitch">添加开关</button>
         <button class="btn btn-sm btn-primary" id="logicPlay">保存并播放</button>
         <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
       </div>
@@ -418,6 +417,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
     <div class="modal-body logic-body">
       <p class="serial-hint">信号是工程级运行时变量，播放时按波形在最小/最大间变化。到画布选中图形 → 属性面板「动态绑定」选择信号和效果；同一信号的图形会一起联动。</p>
       <div class="logic-signals" id="logicSignals"></div>
+      <p class="logic-wave-help" id="logicWaveHelp"></p>
       <div class="logic-actions">
         <button class="btn btn-primary" id="logicSave">保存逻辑</button>
         <button class="btn" data-close>取消</button>
@@ -452,15 +452,15 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130bb"></script>
-<script src="js/dynamic.js?v=20261130bb"></script>
-<script src="js/codegen.js?v=20261130bb"></script>
-<script src="js/projects.js?v=20261130bb"></script>
-<script src="js/model.js?v=20261130bb"></script>
-<script src="js/view.js?v=20261130bb"></script>
-<script src="js/presets.js?v=20261130bb"></script>
-<script src="js/shared.js?v=20261130bb"></script>
-<script src="js/main.js?v=20261130bb"></script>
-<script src="js/serial.js?v=20261130bb"></script>
+<script src="js/protocol.js?v=20261130bk"></script>
+<script src="js/dynamic.js?v=20261130bk"></script>
+<script src="js/codegen.js?v=20261130bk"></script>
+<script src="js/projects.js?v=20261130bk"></script>
+<script src="js/model.js?v=20261130bk"></script>
+<script src="js/view.js?v=20261130bk"></script>
+<script src="js/presets.js?v=20261130bk"></script>
+<script src="js/shared.js?v=20261130bk"></script>
+<script src="js/main.js?v=20261130bk"></script>
+<script src="js/serial.js?v=20261130bk"></script>
 </body>
 </html>

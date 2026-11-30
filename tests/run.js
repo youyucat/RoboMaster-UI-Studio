@@ -8,6 +8,7 @@ global.window = global.window || {};
 
 require('../js/protocol.js');
 require('../js/dynamic.js');
+require('../js/presets.js');
 require('../js/codegen.js');
 require('../js/serial.js');
 
@@ -95,6 +96,16 @@ test('dynamic: step 信号 + 文本/颜色映射 + 固定注入', () => {
   const a = { name: 'A01', type: 'round', x: 0, y: 0, r: 10, width: 2, color: 'white', layer: 0,
     dyn: { enabled: true, signal: 'aim', effect: 'color', min: 0, max: 1, colorMap: { 0: 'white', 1: 'green' } } };
   assert.strictEqual(RMU.Dynamic.apply(a, p, 3).color, 'green');
+  /* 0x0301 没有 red/blue 枚举: 映射到 main(己方色), 避免导出成非法色 */
+  const p2 = RMU.emptyProject();
+  p2.dynamic = RMU.Dynamic.normalize({ signals: [
+    { id: 'aim', name: '自瞄', min: 0, max: 1, period: 4, wave: 'step', steps: [0, 1] },
+  ] });
+  const sw = { name: 'SW1', type: 'round', x: 0, y: 0, r: 10, width: 2, color: 'white', layer: 0,
+    dyn: { enabled: true, signal: 'aim', effect: 'state', min: 0, max: 1, colorMap: { 0: 'red', 1: 'green' } } };
+  assert.strictEqual(RMU.Dynamic.apply(sw, p2, 0).color, 'main');
+  assert.strictEqual(RMU.Dynamic.apply(sw, p2, 3).color, 'green');
+  assert.strictEqual(RMU.Dynamic.normalizeDyn(sw, p2).colorMap['0'], 'main');
 });
 
 test('rmui: export/import 保留 meta 与图形', () => {
@@ -103,9 +114,27 @@ test('rmui: export/import 保留 meta 与图形', () => {
   p.meta = { teamName: '测试战队', source: '单元测试', note: '' };
   const obj = RMU.exportRmui(p);
   assert.strictEqual(obj.meta.teamName, '测试战队');
+  assert.ok(!('team' in Object.values(obj.data.default)[0]), 'rmui 不再写红蓝方字段');
   const back = RMU.importRmui(obj);
   assert.strictEqual(back.meta.teamName, '测试战队');
   assert.strictEqual(back.frames.default.length, fixtures.length);
+});
+
+test('model: 不区分红蓝方, 仅保留兵种编号', () => {
+  const p = RMU.emptyProject();
+  assert.ok(!('team' in p), '工程不应再有 team 字段');
+  assert.deepStrictEqual(RMU.ROBOT_IDS.map(r => r.id), [1, 2, 3, 4, 5, 6, 7, 9, 10]);
+  assert.ok(RMU.ROBOT_IDS.every(r => !/红方|蓝方/.test(r.label)));
+  assert.strictEqual(RMU.MAIN_RGB, '#FF4546');
+});
+
+test('dynamic: 五种波形均有中文说明', () => {
+  assert.deepStrictEqual(RMU.Dynamic.WAVES, ['sine', 'triangle', 'saw', 'square', 'step']);
+  for (const w of RMU.Dynamic.WAVES) {
+    assert.ok(RMU.Dynamic.WAVE_INFO[w], w + ' missing');
+    assert.ok(RMU.Dynamic.WAVE_INFO[w].label, w + ' label missing');
+    assert.ok(RMU.Dynamic.WAVE_INFO[w].hint, w + ' hint missing');
+  }
 });
 
 test('codegen: 静态/动态 C 文件齐全', () => {
@@ -116,6 +145,21 @@ test('codegen: 静态/动态 C 文件齐全', () => {
     assert.ok(r.ok, JSON.stringify(r.diagnostics));
     for (const n of ['rm_ui.h', 'rm_ui.c', 'README.md', 'CMakeLists.txt']) assert.ok(r.files[n], n);
   }
+});
+
+test('presets: 摩擦轮开关灯带 0/1 信号与状态颜色映射', () => {
+  const p = RMU.PRESETS.find(x => x.id === 'friction-switch');
+  assert.ok(p, 'friction-switch preset missing');
+  assert.deepStrictEqual(p.signals.map(s => [s.id, s.wave, s.steps]), [['friction', 'step', [0, 1]]]);
+  const figs = p.build({ x: 100, y: 100, r: 10, offColor: 'main', onColor: 'green', label: 'FRICTION' });
+  const dot = figs.find(f => f._role === 'dot');
+  assert.ok(dot, 'dot missing');
+  assert.strictEqual(dot.dyn.effect, 'state');
+  assert.deepStrictEqual(dot.dyn.colorMap, { 0: 'main', 1: 'green' });
+  const pr = RMU.emptyProject();
+  pr.dynamic = RMU.Dynamic.normalize({ signals: p.signals });
+  assert.strictEqual(RMU.Dynamic.apply(dot, pr, 0).color, 'main');
+  assert.strictEqual(RMU.Dynamic.apply(dot, pr, 3).color, 'green');
 });
 
 test('bin: 导出帧数与串口帧一致', () => {

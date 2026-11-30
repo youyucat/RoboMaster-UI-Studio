@@ -1,6 +1,6 @@
 /* ============================================================
  * RM-JIT-UI / model.js —— 工程状态模型
- * 状态单一来源: project(frames/robotId/team) + 视图状态(selection/tool)
+ * 状态单一来源: project(frames/robotId) + 视图状态(selection/tool)
  * 撤销栈快照式(上限 50), localStorage 自动保存, .rmui/JSON 兼容
  * ============================================================ */
 'use strict';
@@ -96,6 +96,9 @@ const Model = {
       note: String(m.note || '').trim().slice(0, 240),
     };
     if (RMU.Dynamic) p.dynamic = RMU.Dynamic.normalize(p.dynamic);
+    delete p.team; /* 旧工程的红蓝方字段已废弃 */
+    if (p.robotId >= 100) p.robotId -= 100; /* 旧蓝方 ID 归一为兵种编号 */
+    if (!RMU.ROBOT_IDS.some(r => r.id === p.robotId)) p.robotId = 1;
     for (const fn of Object.keys(p.frames)) for (const f of p.frames[fn]) {
       if (RMU.Dynamic && f.dyn) f.dyn = RMU.Dynamic.normalizeDyn(f, p);
       f.x = cl(f.x, lim.coordMax); f.y = cl(f.y, lim.coordMax);
@@ -195,10 +198,6 @@ const Model = {
     return PS() ? PS().get(PS().activeId()) : null;
   },
   setRobotId(id) { this.s.project.robotId = id | 0; this.scheduleSave(); this.emit({ meta: true }); },
-  setTeam(team) {
-    this.s.project.team = team === 'blue' ? 'blue' : 'red';
-    this.scheduleSave(); this.emit({ meta: true, redraw: true });
-  },
   setBg(patch) {
     this.s.project.bg = Object.assign(RMU.emptyProject().bg, this.s.project.bg || {}, patch);
     this.scheduleSave();

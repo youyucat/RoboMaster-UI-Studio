@@ -971,6 +971,38 @@ const PRESETS = [
   },
   
   {
+    id: 'friction-switch', name: '摩擦轮开关灯', group: '指示灯组', origin: 'cr',
+    desc: '原创: 0/1 开关状态灯, 绑定「摩擦轮开关」; 插入后播放自动红绿轮换, 属性面板可固定为关/开',
+    selectRole: 'dot',
+    signals: [
+      { id: 'friction', name: '摩擦轮开关', min: 0, max: 1, period: 4, wave: 'step', steps: [0, 1], unit: '' },
+    ],
+    params: [
+      { key: 'x', label: '圆心 X', type: 'number', def: 960, min: 0, max: 1920 },
+      { key: 'y', label: '圆心 Y', type: 'number', def: 540, min: 0, max: 1080 },
+      { key: 'r', label: '半径', type: 'number', def: 10, min: 3, max: 40 },
+      { key: 'offColor', label: '关(己方色)', type: 'color', def: 'main' },
+      { key: 'onColor', label: '开', type: 'color', def: 'green' },
+      { key: 'label', label: '标签(ASCII)', type: 'text', def: 'FRICTION' },
+    ],
+    build: p => {
+      const t = 'fricsw';
+      const ring = G(t, { type: 'round', x: p.x, y: p.y, r: Math.min(140, p.r + 3), width: 2, color: 'white', layer: 4, _role: 'ring' });
+      const dot = G(t, {
+        type: 'round', x: p.x, y: p.y, r: p.r,
+        width: Math.max(4, Math.round(p.r * 1.2)), color: p.offColor, layer: 5, _role: 'dot',
+        dyn: {
+          enabled: true, signal: 'friction', effect: 'state', min: 0, max: 1, decimals: 0,
+          colorMap: { 0: p.offColor, 1: p.onColor },
+        },
+      });
+      const figs = [ring, dot];
+      if (p.label) figs.push(label(t, p.x + p.r + 12, p.y + 5, p.label, 14, 'white', 5));
+      return figs;
+    },
+  },
+
+  {
     id: 'spin-indicator', name: '小陀螺指示', group: '指示灯组', origin: 'cr',
     desc: '原创: 旋转箭头环绕指示(开启时动画)',
     params: [
