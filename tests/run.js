@@ -281,7 +281,10 @@ void referee_my_ui_init(void) {
   referee_ui_line_draw(&line, "sl0", 1, 7, UI_Color_White, 3, 710, pos[0], 1210, pos[0]);
   char ui_text[24];
   referee_ui_status_text(ui_text, "OFF [Q]");
-  referee_ui_char_draw(&txt, "sd0", 1, 8, UI_Color_White, 15, 2, 240, 750, "%s", ui_text);
+  referee_ui_char_draw(&txt, "sd0", 1, 8, UI_Color_White, 15, 2, 240, 750, "OFF");
+}
+void referee_ui_refresh(void) {
+  referee_ui_char_draw(&txt, "sd0", 2, 8, UI_Color_Cyan, 15, 2, 240, 750, "ON");
 }`;
   const p = RMU.importCProject(c, 'referee_task.c');
   const figs = p.frames.default;
@@ -292,7 +295,11 @@ void referee_my_ui_init(void) {
   assert.strictEqual(figs[0].x2, 1210);
   assert.strictEqual(figs[0].color, 'white');
   assert.strictEqual(figs[1].name, 'sd0');
-  assert.strictEqual(figs[1].text, 'OFF [Q]');
+  assert.strictEqual(figs[1].text, 'OFF');
+  assert.ok(figs[1].dyn && figs[1].dyn.enabled, '动态状态未绑定');
+  const a = RMU.Dynamic.apply(figs[1], p, 0).text;
+  const b = RMU.Dynamic.apply(figs[1], p, 2).text;
+  assert.notStrictEqual(a, b);
 });
 
 test('shared: 组件分类写入/读取与非法分类回退', () => {

@@ -32,6 +32,7 @@ node tests/run.js
 | rm_ui.c 反向恢复帧/图形/文本/数值（三种模式） | PASS |
 | 南航指针/宏/strcpy 格式反向解析 | PASS |
 | referee_ui_*_draw 调用风格（RM-JIT-RC） | PASS |
+| C 导入 Change 状态生成动态文本/颜色绑定 | PASS |
 | 指定初始化与原始 0x0301 字节数组解析 | PASS |
 | `.bin` 帧长与串口帧一致 | PASS |
 
@@ -74,6 +75,7 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | 播放中导入 C 工程 | PASS：自动停止播放、关闭参考背景、可直接拖拽/双击编辑 |
 | 播放中编辑锁定提示 | PASS：光标 not-allowed + toast「播放中不能编辑」 |
 | 导入文字点击命中区域 | PASS：点击字高中上部可选中并拖拽 |
+| RM-JIT-RC 播放状态文字轮播 | PASS：sd0 zeroforce→rotate→nofollow→follow；sd1~sd4 同步变化 |
 | 导入工程 / 导入组件按钮区分 | PASS |
 | 右栏属性独占 + 底部折叠校验/协议 + GitHub Star 入口 | PASS，1280×720 / 1280×560 无横向溢出 |
 | 属性面板滚动不遮挡底部统计 | PASS |

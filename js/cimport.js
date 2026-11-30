@@ -379,6 +379,68 @@ function unquote(s) {
   return s;
 }
 
+
+function collectCallStates(src, macros) {
+  const map = new Map();
+  const callRe = /\b([A-Za-z_]\w*_draw)\s*\(/g;
+  let m;
+  while ((m = callRe.exec(src))) {
+    const fn = m[1].toLowerCase();
+    if (!(fn.includes('char') || fn.includes('text') || fn.includes('string'))) continue;
+    const open = src.indexOf('(', m.index);
+    const end = matchingParen(src, open);
+    if (end < 0) continue;
+    const args = splitArgs(src.slice(open + 1, end));
+    const label = unquote(args[1]);
+    if (!label || !/^[\x20-\x7e]{1,3}$/.test(label)) continue;
+    const expr = args[9] || '';
+    const texts = [];
+    for (const sm of expr.matchAll(/"([^"]*)"/g)) {
+      const t = decodeCString(sm[1]);
+      if (t && !t.includes('%')) texts.push(t);
+    }
+    if (!texts.length) continue;
+    let color = null;
+    const rawColor = String(args[4] || '').trim();
+    const ids = [...rawColor.matchAll(/\b([A-Za-z_]\w*)\b/g)].map(x => x[1]);
+    if (ids.length && ids.every(id => macros.has(id))) color = COLORS[evalExpr(rawColor, macros)] || null;
+    else if (!ids.length) color = COLORS[evalExpr(rawColor, macros)] || null;
+    const rec = map.get(label) || { states: [] };
+    for (const t of texts) {
+      if (!rec.states.some(s => s.text === t && s.color === color)) rec.states.push({ text: t, color });
+    }
+    map.set(label, rec);
+  }
+  return map;
+}
+
+function attachImportedDynamics(project, statesMap) {
+  const dyn = RMU.Dynamic.normalize(project.dynamic);
+  let n = 0;
+  for (const fig of project.frames[Object.keys(project.frames)[0]] || []) {
+    const rec = statesMap.get(fig.name) || statesMap.get(fig.label);
+    if (!rec || rec.states.length < 2) continue;
+    if (dyn.signals.length >= 16) break;
+    const id = 'cimp_' + (++n);
+    const states = rec.states;
+    dyn.signals.push({
+      id, name: 'C ' + (fig.label || fig.name), min: 0, max: states.length - 1,
+      period: Math.max(4, states.length * 2), wave: 'step',
+      phase: 0, steps: states.map((_, i) => i), unit: '',
+    });
+    const textMap = {}, colorMap = {};
+    states.forEach((s, i) => {
+      textMap[i] = s.text;
+      colorMap[i] = s.color || fig.color;
+    });
+    fig.dyn = {
+      enabled: true, signal: id, effect: 'state', min: 0, max: states.length - 1,
+      decimals: 0, textMap, colorMap,
+    };
+  }
+  project.dynamic = dyn;
+}
+
 function parseCallProject(text, filename) {
   const src = stripCComments(text);
   const macros = parseMacros(src);
@@ -479,11 +541,13 @@ function parseCallProject(text, filename) {
     }
   }
   if (!figs.length) throw new Error('未识别到 referee_ui_*_draw 调用');
+  const statesMap = collectCallStates(src, macros);
   const p = RMU.emptyProject();
   p.frames = { default: figs };
   p.cur = 'default';
   p.components = [];
   p.robotSeason = 2027;
+  attachImportedDynamics(p, statesMap);
   withoutReferenceBg(p);
   Object.defineProperty(p, '_importInfo', {
     value: { total: figs.length, frames: 1, fromC: true, sourceName: String(filename || ''), generic: true, warnings: [] },
