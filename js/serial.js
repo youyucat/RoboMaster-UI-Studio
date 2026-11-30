@@ -510,6 +510,13 @@ function initSerialUI() {
   const mini = $('#serialMini');
   const miniStates = $('#serialMiniStates');
   const miniAuto = $('#serialMiniAuto');
+  const timelineWrap = $('#serialMiniTimelineWrap');
+  const timelineBtn = $('#serialMiniTimeline');
+  const timelineMenu = $('#serialMiniTimelineMenu');
+  const timelineRecordBtn = $('#timelineRecord');
+  const timelinePlayBtn = $('#timelinePlay');
+  const timelineClearBtn = $('#timelineClear');
+  const timelineExportBtn = $('#timelineExport');
   const recordBtn = $('#serialRecord');
   const recordSave = $('#serialRecordSave');
   const recordJson = $('#serialRecordJson');
@@ -609,10 +616,106 @@ function initSerialUI() {
       row.apply((row.index + 1) % row.field.options.length);
     }, 1200);
   }
+  const timeline = { recording: false, playing: false, events: [], initial: {}, startedAt: 0, token: 0 };
+  function timelineNow() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
+  function updateTimelineMenu() {
+    if (timelineRecordBtn) timelineRecordBtn.textContent = timeline.recording ? '停止录制时间线' : '开始录制时间线';
+    if (timelinePlayBtn) {
+      timelinePlayBtn.textContent = timeline.playing ? '停止播放' : '播放时间线';
+      timelinePlayBtn.disabled = !timeline.events.length && !timeline.playing;
+    }
+    if (timelineExportBtn) timelineExportBtn.disabled = !timeline.events.length;
+    if (timelineBtn) timelineBtn.textContent = timeline.recording
+      ? `时间线 ● ${timeline.events.length}`
+      : (timeline.events.length ? `时间线 ${timeline.events.length}` : '时间线');
+  }
+  function stopTimelinePlay() {
+    timeline.playing = false;
+    timeline.token++;
+    updateTimelineMenu();
+  }
+  function startTimelineRecord() {
+    if (!elfSim) return;
+    stopAutoDemo();
+    stopTimelinePlay();
+    timeline.events = [];
+    timeline.initial = {};
+    for (const row of elfSim.rows) timeline.initial[row.field.key] = row.index;
+    timeline.startedAt = timelineNow();
+    timeline.recording = true;
+    appendLog('info', `开始录制时间线 · 初始 ${Object.keys(timeline.initial).length} 项`);
+    updateTimelineMenu();
+  }
+  function stopTimelineRecord() {
+    if (!timeline.recording) return;
+    timeline.recording = false;
+    const last = timeline.events.length ? timeline.events[timeline.events.length - 1].t : 0;
+    appendLog('info', `时间线录制结束 · ${timeline.events.length} 次切换 / ${last}ms`);
+    updateTimelineMenu();
+  }
+  function clearTimeline() {
+    stopTimelineRecord();
+    stopTimelinePlay();
+    timeline.events = [];
+    timeline.initial = {};
+    updateTimelineMenu();
+    appendLog('info', '时间线已清除');
+  }
+  async function playTimeline() {
+    if (!elfSim || !timeline.events.length) return;
+    stopAutoDemo();
+    stopTimelineRecord();
+    if (!session.mirroring) session.startMirror(true);
+    const token = ++timeline.token;
+    timeline.playing = true;
+    updateTimelineMenu();
+    appendLog('info', `播放时间线 · ${timeline.events.length} 次切换`);
+    for (const row of elfSim.rows) {
+      const idx = timeline.initial[row.field.key];
+      if (Number.isFinite(idx) && idx >= 0 && idx < row.field.options.length) row.apply(idx);
+    }
+    let last = 0;
+    for (const ev of timeline.events) {
+      if (token !== timeline.token || !session.mirroring) break;
+      const wait = Math.max(0, Number(ev.t || 0) - last);
+      if (wait) await new Promise(r => setTimeout(r, wait));
+      last = Number(ev.t || 0);
+      if (token !== timeline.token || !session.mirroring) break;
+      const row = elfSim.rows.find(r => r.field.key === ev.field);
+      if (row && ev.idx >= 0 && ev.idx < row.field.options.length) row.apply(ev.idx);
+    }
+    if (token === timeline.token) {
+      timeline.playing = false;
+      appendLog('info', '时间线播放完成');
+      updateTimelineMenu();
+    }
+  }
+  function exportTimeline() {
+    if (!timeline.events.length) return;
+    const obj = {
+      version: 1, kind: 'rmui-timeline', createdAt: new Date().toISOString(),
+      initial: timeline.initial, events: timeline.events,
+      duration: timeline.events[timeline.events.length - 1].t,
+    };
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));
+    a.download = `ui-timeline-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    appendLog('info', `导出时间线：${timeline.events.length} 次切换`);
+  }
   function clearMiniStates() {
     stopAutoDemo();
+    stopTimelineRecord();
+    stopTimelinePlay();
+    timeline.events = [];
+    timeline.initial = {};
     if (miniStates) miniStates.innerHTML = '';
     if (miniAuto) miniAuto.hidden = true;
+    if (timelineWrap) timelineWrap.hidden = true;
+    if (timelineMenu) timelineMenu.hidden = true;
     elfSim = null;
   }
   function stateIndexFor(field, fig) {
@@ -620,7 +723,7 @@ function initSerialUI() {
     let idx = field.options.findIndex(o => (!o.text || o.text === fig.text) && (!o.color || o.color === fig.color));
     return idx < 0 ? 0 : idx;
   }
-  function feedElfState(field, value) {
+  function feedElfState(field, value, opts) {
     if (!elfSim) return;
     const idx = Number(value);
     const opt = field.options[idx];
@@ -634,12 +737,15 @@ function initSerialUI() {
     if (!session.mirroring) session.startMirror(true);
     const frames = RMU.frameToSerialFrames([fig], Model.s.project.robotId, (elfSim.seq++) & 0xff);
     for (const frame of frames) session.feed(frame);
+    if (timeline.recording && (!opts || opts.record !== false)) {
+      timeline.events.push({ t: Math.max(0, Math.round(timelineNow() - timeline.startedAt)), field: field.key, idx });
+      updateTimelineMenu();
+    }
     appendLog('info', `模拟 0x0301 · ${field.label} → ${stateOptionLabel(opt)}`);
   }
   function closeStateMenus() {
-    if (!miniStates) return;
-    miniStates.querySelectorAll('.mini-state-menu').forEach(m => { m.hidden = true; });
-    miniStates.querySelectorAll('.mini-state-btn').forEach(b => b.setAttribute('aria-expanded', 'false'));
+    document.querySelectorAll('#serialMiniStates .mini-state-menu, #serialMiniTimelineMenu').forEach(m => { m.hidden = true; });
+    document.querySelectorAll('#serialMiniStates .mini-state-btn, #serialMiniTimeline').forEach(b => b.setAttribute('aria-expanded', 'false'));
   }
   function renderMiniStates(project) {
     if (!miniStates) return;
@@ -647,6 +753,10 @@ function initSerialUI() {
     const fields = project && project.cLogic && project.cLogic.fields || [];
     if (!fields.length) return;
     if (miniAuto) miniAuto.hidden = false;
+    if (timelineWrap) timelineWrap.hidden = false;
+    timeline.events = [];
+    timeline.initial = {};
+    updateTimelineMenu();
     elfSim = { project, fields, seq: 0, rows: [] };
     for (const field of fields.slice(0, 6)) {
       const fig = project.frames.default.find(f => f.name === field.target);
@@ -667,10 +777,10 @@ function initSerialUI() {
       menu.hidden = true;
       const items = [];
       let current = idx;
-      const apply = i => {
+      const apply = (i, opts2) => {
         if (i < 0 || i >= field.options.length) return;
         current = i;
-        feedElfState(field, i);
+        feedElfState(field, i, opts2);
         setBtn(i);
         items.forEach((x, k) => {
           x.classList.toggle('active', k === i);
@@ -970,6 +1080,42 @@ function initSerialUI() {
     renderState();
   });
   bind('serialMiniAuto', toggleAutoDemo);
+  if (timelineBtn) {
+    timelineBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      const open = timelineMenu.hidden;
+      closeStateMenus();
+      if (open) {
+        timelineMenu.hidden = false;
+        timelineBtn.setAttribute('aria-expanded', 'true');
+        updateTimelineMenu();
+      }
+    });
+  }
+  if (timelineRecordBtn) timelineRecordBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    if (timeline.recording) stopTimelineRecord(); else startTimelineRecord();
+    timelineMenu.hidden = true;
+    timelineBtn.setAttribute('aria-expanded', 'false');
+  });
+  if (timelinePlayBtn) timelinePlayBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    timelineMenu.hidden = true;
+    timelineBtn.setAttribute('aria-expanded', 'false');
+    if (timeline.playing) stopTimelinePlay(); else playTimeline();
+  });
+  if (timelineClearBtn) timelineClearBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    clearTimeline();
+    timelineMenu.hidden = true;
+    timelineBtn.setAttribute('aria-expanded', 'false');
+  });
+  if (timelineExportBtn) timelineExportBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    exportTimeline();
+    timelineMenu.hidden = true;
+    timelineBtn.setAttribute('aria-expanded', 'false');
+  });
   bind('serialMiniStop', () => {
     session.stopMirror();
     clearMiniStates();

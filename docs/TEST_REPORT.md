@@ -55,6 +55,7 @@ node tests/run.js
 | C 状态场景预设 | PASS：保存「摩擦轮开 + BURST」，切回 OFF/NORMAL 后一键应用恢复 ON/BURST |
 | 手动补状态 | PASS：给 hb0 手动添加绿色/黄色状态，信号 steps/max 正确更新 |
 | 时间轴录制回放 | PASS：录制含 855B 初始快照 + 1 次状态变化，按 1203ms 回放后 20 图 |
+| 状态时间线 | PASS：录制摩擦轮 ON → 706ms → 发射档 BURST，回放后 sd1 绿色 ON、sd4 黄色 BURST |
 | 场景刷新持久化 | PASS：刷新后场景与当前覆盖值仍在，sd1 绿色 ON [RMB]、sd4 黄色 BURST |
 
 ## 2. C 代码编译

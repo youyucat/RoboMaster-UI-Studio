@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130dk">
+<link rel="stylesheet" href="css/style.css?v=20261130dl">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -381,6 +381,15 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   <span id="serialMiniText">镜像中</span>
   <span class="serial-mini-states" id="serialMiniStates"></span>
   <button class="btn btn-sm" id="serialMiniAuto" hidden>自动演示</button>
+  <span class="mini-state" id="serialMiniTimelineWrap" hidden>
+    <button class="btn btn-sm mini-state-btn" id="serialMiniTimeline" aria-haspopup="listbox" aria-expanded="false">时间线</button>
+    <div class="mini-state-menu" id="serialMiniTimelineMenu" role="listbox" hidden>
+      <button class="mini-state-item" id="timelineRecord" type="button">开始录制时间线</button>
+      <button class="mini-state-item" id="timelinePlay" type="button">播放时间线</button>
+      <button class="mini-state-item" id="timelineClear" type="button">清除时间线</button>
+      <button class="mini-state-item" id="timelineExport" type="button">导出时间线 .json</button>
+    </div>
+  </span>
   <button class="btn btn-sm" id="serialMiniStop">停止</button>
   <button class="btn btn-sm" id="serialMiniOpen">面板</button>
 </div>
@@ -544,19 +553,19 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130dk"></script>
-<script src="js/dynamic.js?v=20261130dk"></script>
-<script src="js/codegen.js?v=20261130dk"></script>
-<script src="js/projects.js?v=20261130dk"></script>
-<script src="js/model.js?v=20261130dk"></script>
-<script src="js/view.js?v=20261130dk"></script>
-<script src="js/presets.js?v=20261130dk"></script>
-<script src="js/shared.js?v=20261130dk"></script>
-<script src="js/clogic.js?v=20261130dk"></script>
-<script src="js/cimport.js?v=20261130dk"></script>
-<script src="js/main.js?v=20261130dk"></script>
-<script src="js/serial.js?v=20261130dk"></script>
-<script src="js/elf.js?v=20261130dk"></script>
-<script src="js/elfdwarf.js?v=20261130dk"></script>
+<script src="js/protocol.js?v=20261130dl"></script>
+<script src="js/dynamic.js?v=20261130dl"></script>
+<script src="js/codegen.js?v=20261130dl"></script>
+<script src="js/projects.js?v=20261130dl"></script>
+<script src="js/model.js?v=20261130dl"></script>
+<script src="js/view.js?v=20261130dl"></script>
+<script src="js/presets.js?v=20261130dl"></script>
+<script src="js/shared.js?v=20261130dl"></script>
+<script src="js/clogic.js?v=20261130dl"></script>
+<script src="js/cimport.js?v=20261130dl"></script>
+<script src="js/main.js?v=20261130dl"></script>
+<script src="js/serial.js?v=20261130dl"></script>
+<script src="js/elf.js?v=20261130dl"></script>
+<script src="js/elfdwarf.js?v=20261130dl"></script>
 </body>
 </html>
