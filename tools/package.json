@@ -1,0 +1,9 @@
+{
+  "name": "rm-jit-ui-vserial-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TCP/WebSocket + optional COM bridge for RM-JIT-UI virtual serial testing",
+  "bin": { "vserial-bridge": "vserial-bridge.js" },
+  "scripts": { "start": "node vserial-bridge.js" },
+  "optionalDependencies": { "serialport": "^12.0.0" }
+}

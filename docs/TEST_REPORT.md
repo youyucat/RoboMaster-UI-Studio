@@ -92,6 +92,10 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | C 编辑器打开/编辑/保存/优先导出 | PASS（测试后已清理自定义代码） |
 | C 编辑器混合模式切换/重新生成/导出 | PASS，默认混合，静态/动态仍可选 |
 | 串口回环自检 | PASS：当前帧 42 图 / 12 包 / 990B；固定样例 8 图 / 3 包 / 195B |
+| 虚拟串口 TCP→WS 镜像 | PASS：网桥 127.0.0.1:8785/8786，90B 有效帧 → 2 图元上屏，日志 `RX 0x0101/0x0110` |
+| 虚拟串口反向发送 | PASS：仿真器「发送当前帧」→ TCP 客户端收到 14 包 / 1007B |
+| 虚拟串口 C 客户端 | PASS：`tools/vserial_tcp.h` MinGW `-Wall -Wextra -Werror` 编译并发送成功 |
+| 公开站 HTTPS → ws://127.0.0.1 | PASS：Chrome/Edge 内核允许 localhost WebSocket |
 | 组件导出/导入/共享索引 fixture | PASS（fixture 已清理） |
 | 工程树 C 代码 / 动态逻辑节点 | PASS |
 | 1280×560 布局 | PASS，操作栏与弹窗无横向溢出 |

@@ -43,6 +43,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
   margin: 0;
@@ -849,6 +850,27 @@ kbd {
   color: var(--text-mid);
 }
 .serial-field .select { width: 112px; height: 26px; }
+.serial-field .serial-input {
+  width: 170px;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-inset);
+  color: var(--text-hi);
+  font-family: var(--font-data);
+  font-size: 11px;
+  outline: none;
+}
+.serial-field .serial-input:focus { border-color: var(--accent); }
+.serial-hint code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-inset);
+  color: var(--text-hi);
+  font-family: var(--font-data);
+  font-size: 10.5px;
+}
 .serial-field b { font-family: var(--font-data); color: var(--text-hi); font-weight: 500; }
 .serial-check { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 11.5px; color: var(--text-mid); cursor: pointer; }
 .serial-check input { accent-color: var(--accent); }

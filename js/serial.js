@@ -170,6 +170,9 @@ class SerialSession {
     this.txAbort = false;
     this.txSeq = 0;
     this.baud = 115200;
+    this.mode = 'web';
+    this.virtualUrl = 'ws://127.0.0.1:8765/ws';
+    this.ws = null;
     this.filter = true;
     this.mirror = new Map();
     this.mismatch = 0;
@@ -190,6 +193,9 @@ class SerialSession {
   async connect(opts) {
     if (this.connected || this.connecting) return;
     this.connecting = true;
+    this.mode = 'web';
+    try { if (this.ws) this.ws.close(); } catch (_) {}
+    this.ws = null;
     try {
       const nav = (typeof navigator !== 'undefined') ? navigator : null;
       if (!nav || !nav.serial) throw new Error('Web Serial 不可用：需 Chrome/Edge，并使用 https 或 localhost');
@@ -218,6 +224,58 @@ class SerialSession {
       this.connecting = false;
     }
   }
+  async connectVirtual(url) {
+    if (this.connected || this.connecting) return;
+    if (typeof WebSocket === 'undefined') throw new Error('当前环境不支持 WebSocket');
+    this.connecting = true;
+    this.mode = 'virtual';
+    this.virtualUrl = String(url || this.virtualUrl || 'ws://127.0.0.1:8765/ws').trim();
+    try {
+      const ws = new WebSocket(this.virtualUrl);
+      ws.binaryType = 'arraybuffer';
+      this.ws = ws;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('连接超时：先运行 node tools/vserial-bridge.js')), 5000);
+        ws.onopen = () => { clearTimeout(timer); resolve(); };
+        ws.onerror = () => { clearTimeout(timer); reject(new Error('无法连接虚拟串口桥 ' + this.virtualUrl)); };
+      });
+      ws.onmessage = ev => {
+        const data = ev.data;
+        if (data instanceof ArrayBuffer) this.decoder.feed(new Uint8Array(data));
+        else if (ArrayBuffer.isView(data)) this.decoder.feed(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+      };
+      ws.onclose = () => {
+        if (!this.connected || this.mode !== 'virtual' || this.ws !== ws) return;
+        this.connected = false;
+        this.writer = null;
+        this.ws = null;
+        this.stopMirror();
+        this.onLog('warn', '虚拟串口桥已断开');
+        this._emitState();
+      };
+      this.writer = {
+        write: async data => {
+          if (!this.ws || this.ws.readyState !== 1) throw new Error('虚拟串口未连接');
+          this.ws.send(data);
+        },
+      };
+      this.connected = true;
+      this.txAbort = false;
+      this.txSeq = 0;
+      this.mismatch = 0;
+      this.decoder.buf = new Uint8Array(0);
+      this.onLog('info', `虚拟串口已连接 · ${this.virtualUrl} · TCP 端 8766`);
+      this._emitState();
+    } catch (e) {
+      this.mode = 'virtual';
+      try { if (this.ws) this.ws.close(); } catch (_) {}
+      this.ws = null;
+      this.writer = null;
+      throw e;
+    } finally {
+      this.connecting = false;
+    }
+  }
   async readLoop() {
     try {
       while (this.reading && this.reader) {
@@ -241,6 +299,13 @@ class SerialSession {
     this.txAbort = true;
     this.reading = false;
     this.stopMirror();
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
+      ws.onclose = null;
+      ws.onmessage = null;
+      try { ws.close(); } catch (_) {}
+    }
     try { if (this.reader) await this.reader.cancel(); } catch (_) {}
     try { if (this.reader) this.reader.releaseLock(); } catch (_) {}
     try { if (this.writer) this.writer.releaseLock(); } catch (_) {}
@@ -361,6 +426,11 @@ function initSerialUI() {
   if (!modal) return;
   const logBox = $('#serialLog');
   const mini = $('#serialMini');
+  const modeSel = $('#serialMode');
+  const webFields = $('#serialWebFields');
+  const virtualFields = $('#serialVirtualFields');
+  const virtualUrl = $('#serialVirtualUrl');
+  const serialHint = $('#serialHint');
   const session = new SerialSession({
     onLog: (level, text) => appendLog(level, text),
     onState: () => renderState(),
@@ -382,10 +452,22 @@ function initSerialUI() {
     while (logBox.childElementCount > 500) logBox.removeChild(logBox.firstChild);
     if (nearBottom) logBox.scrollTop = logBox.scrollHeight;
   }
+  function applyMode() {
+    const virtual = modeSel.value === 'virtual';
+    if (webFields) webFields.hidden = virtual;
+    if (virtualFields) virtualFields.hidden = !virtual;
+    if (serialHint) serialHint.hidden = virtual;
+    const connectBtn = $('#serialConnect');
+    if (connectBtn) connectBtn.textContent = virtual ? '连接虚拟口' : '连接串口';
+    modeSel.disabled = session.connected || session.connecting;
+  }
   function renderState(st) {
     st = st || {};
+    const virtual = modeSel.value === 'virtual';
     const connected = st.connected !== undefined ? st.connected : session.connected;
-    $('#serialPortState').textContent = connected ? `已连接 · ${session.baud} baud` : '未连接';
+    $('#serialPortState').textContent = connected
+      ? (virtual ? '虚拟串口已连接' : `已连接 · ${session.baud} baud`)
+      : (virtual ? '虚拟串口未连接' : '未连接');
     $('#serialPortState').classList.toggle('ok', connected);
     $('#serialConnect').hidden = connected;
     $('#serialDisconnect').hidden = !connected;
@@ -397,6 +479,7 @@ function initSerialUI() {
     $('#serialRobotId').textContent = String(Model.s.project.robotId || 1);
     if (st.tx && st.txTotal) $('#serialTx').textContent = `${st.tx}/${st.txTotal} 包 · ~${st.txBytes}B`;
     else if (!session.busy) $('#serialTx').textContent = '';
+    applyMode();
   }
   function runSelfTest() {
     const out = $('#serialSelfResult');
@@ -469,7 +552,9 @@ function initSerialUI() {
     modal.hidden = false;
     if (mini) mini.hidden = true;
     renderState();
-    if (!('serial' in navigator)) appendLog('warn', '当前浏览器不支持 Web Serial; 请用 Chrome/Edge + https/localhost');
+    if (modeSel.value === 'web' && !('serial' in navigator)) {
+      appendLog('warn', '当前浏览器不支持 Web Serial; 请用 Chrome/Edge + https/localhost, 或切换到虚拟串口');
+    }
   }
   function minimize() {
     modal.hidden = true;
@@ -489,12 +574,16 @@ function initSerialUI() {
   bind('btnSerial', open);
   bind('serialConnect', async () => {
     try {
-      await session.connect({
-        baudRate: +$('#serialBaud').value,
-        dataBits: +$('#serialDataBits').value,
-        stopBits: +$('#serialStopBits').value,
-        parity: $('#serialParity').value,
-      });
+      if (modeSel.value === 'virtual') {
+        await session.connectVirtual(virtualUrl.value);
+      } else {
+        await session.connect({
+          baudRate: +$('#serialBaud').value,
+          dataBits: +$('#serialDataBits').value,
+          stopBits: +$('#serialStopBits').value,
+          parity: $('#serialParity').value,
+        });
+      }
     } catch (e) {
       appendLog('error', '连接失败: ' + (e && e.message || e));
     }
@@ -542,6 +631,18 @@ function initSerialUI() {
     session.filter = e.target.checked;
     appendLog('info', e.target.checked ? '只接收本机 ID 包' : '接收所有包');
   });
+  modeSel.addEventListener('change', async () => {
+    try { localStorage.setItem('rmu_serial_mode', modeSel.value); } catch (_) {}
+    if (session.connected) await session.disconnect();
+    applyMode();
+    renderState();
+    appendLog('info', modeSel.value === 'virtual'
+      ? '已切换到虚拟串口：先运行 node tools/vserial-bridge.js，再点「连接虚拟口」'
+      : '已切换到真实串口：点「连接串口」选择 Web Serial 设备');
+  });
+  virtualUrl.addEventListener('change', () => {
+    try { localStorage.setItem('rmu_serial_url', virtualUrl.value.trim()); } catch (_) {}
+  });
   modal.addEventListener('click', e => {
     if (e.target.closest('[data-close]') || e.target.classList.contains('modal-backdrop')) {
       e.preventDefault();
@@ -574,6 +675,13 @@ function initSerialUI() {
     e.stopPropagation();
     if (['Delete', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
   }, true);
+  try {
+    const savedMode = localStorage.getItem('rmu_serial_mode');
+    if (savedMode === 'virtual') modeSel.value = 'virtual';
+    const savedUrl = localStorage.getItem('rmu_serial_url');
+    if (savedUrl) virtualUrl.value = savedUrl;
+  } catch (_) {}
+  applyMode();
   renderState();
 }
 

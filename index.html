@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130cn">
+<link rel="stylesheet" href="css/style.css?v=20261130cp">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -281,23 +281,36 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
       <div class="serial-grid">
         <section class="serial-section">
           <h3>连接</h3>
-          <label class="serial-field"><span>波特率</span>
-            <select class="select" id="serialBaud">
-              <option value="115200" selected>115200</option>
-              <option value="921600">921600</option>
-              <option value="460800">460800</option>
-              <option value="230400">230400</option>
-              <option value="1000000">1000000</option>
-              <option value="1152000">1152000</option>
-              <option value="57600">57600</option>
+          <label class="serial-field"><span>方式</span>
+            <select class="select" id="serialMode">
+              <option value="web" selected>真实串口</option>
+              <option value="virtual">虚拟串口</option>
             </select>
           </label>
-          <div class="serial-field"><span>数据位</span><select class="select" id="serialDataBits"><option>8</option><option>7</option></select></div>
-          <div class="serial-field"><span>停止位</span><select class="select" id="serialStopBits"><option>1</option><option>2</option></select></div>
-          <div class="serial-field"><span>校验</span><select class="select" id="serialParity"><option value="none">None</option><option value="even">Even</option><option value="odd">Odd</option></select></div>
+          <div id="serialWebFields">
+            <label class="serial-field"><span>波特率</span>
+              <select class="select" id="serialBaud">
+                <option value="115200" selected>115200</option>
+                <option value="921600">921600</option>
+                <option value="460800">460800</option>
+                <option value="230400">230400</option>
+                <option value="1000000">1000000</option>
+                <option value="1152000">1152000</option>
+                <option value="57600">57600</option>
+              </select>
+            </label>
+            <div class="serial-field"><span>数据位</span><select class="select" id="serialDataBits"><option>8</option><option>7</option></select></div>
+            <div class="serial-field"><span>停止位</span><select class="select" id="serialStopBits"><option>1</option><option>2</option></select></div>
+            <div class="serial-field"><span>校验</span><select class="select" id="serialParity"><option value="none">None</option><option value="even">Even</option><option value="odd">Odd</option></select></div>
+          </div>
+          <div id="serialVirtualFields" hidden>
+            <label class="serial-field"><span>桥地址</span><input class="serial-input" id="serialVirtualUrl" type="text" value="ws://127.0.0.1:8765/ws" spellcheck="false"></label>
+            <p class="serial-hint">本机运行 <code>node tools/vserial-bridge.js</code>；把你的工程字节发到 TCP <b>127.0.0.1:8766</b>。若用 com0com 虚拟串口对，桥可加 <code>--com COM5</code>。</p>
+            <p class="serial-hint">无需接线：测试程序写 0x0301 原始字节 → 网桥 → 本页解码并镜像。桥只监听 127.0.0.1。</p>
+          </div>
           <div class="serial-field"><span>机器人 ID</span><b id="serialRobotId">1</b></div>
           <label class="serial-check"><input type="checkbox" id="serialFilter" checked> 只接收本机包</label>
-          <p class="serial-hint">Chrome/Edge · https 或 localhost。串口流需与裁判系统 User 串口同源。</p>
+          <p class="serial-hint" id="serialHint">Chrome/Edge · https 或 localhost。串口流需与裁判系统 User 串口同源。</p>
         </section>
         <section class="serial-section">
           <h3>To Referee</h3>
@@ -479,17 +492,17 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130cn"></script>
-<script src="js/dynamic.js?v=20261130cn"></script>
-<script src="js/codegen.js?v=20261130cn"></script>
-<script src="js/projects.js?v=20261130cn"></script>
-<script src="js/model.js?v=20261130cn"></script>
-<script src="js/view.js?v=20261130cn"></script>
-<script src="js/presets.js?v=20261130cn"></script>
-<script src="js/shared.js?v=20261130cn"></script>
-<script src="js/clogic.js?v=20261130cn"></script>
-<script src="js/cimport.js?v=20261130cn"></script>
-<script src="js/main.js?v=20261130cn"></script>
-<script src="js/serial.js?v=20261130cn"></script>
+<script src="js/protocol.js?v=20261130cp"></script>
+<script src="js/dynamic.js?v=20261130cp"></script>
+<script src="js/codegen.js?v=20261130cp"></script>
+<script src="js/projects.js?v=20261130cp"></script>
+<script src="js/model.js?v=20261130cp"></script>
+<script src="js/view.js?v=20261130cp"></script>
+<script src="js/presets.js?v=20261130cp"></script>
+<script src="js/shared.js?v=20261130cp"></script>
+<script src="js/clogic.js?v=20261130cp"></script>
+<script src="js/cimport.js?v=20261130cp"></script>
+<script src="js/main.js?v=20261130cp"></script>
+<script src="js/serial.js?v=20261130cp"></script>
 </body>
 </html>
