@@ -268,7 +268,7 @@ function renderProjects() {
   }
   box.innerHTML = '';
   if (!list.length) {
-    box.innerHTML = '<p class="tree-empty">暂无工程，点击“+ 工程”新建或从顶部导入。</p>';
+    box.innerHTML = '<p class="tree-empty">暂无工程，点击“+ 工程”新建或从顶部导入工程。</p>';
     return;
   }
   if (!projectTreeInit) {
@@ -827,11 +827,35 @@ function shareDefaultName() {
   }
   return '我的组件';
 }
+function suggestShareCategory(figs) {
+  const found = new Set();
+  for (const f of figs) {
+    if (!f._preset) continue;
+    const p = RMU.presetByTag(f._preset);
+    if (p && p.group) found.add(p.group);
+  }
+  if (found.size === 1) {
+    const g = [...found][0];
+    if ((RMU.COMPONENT_CATEGORIES || []).includes(g)) return g;
+  }
+  return '趣味组件';
+}
+function fillShareCategories() {
+  const sel = $('#shareCategory');
+  if (!sel || sel.options.length) return;
+  for (const g of RMU.COMPONENT_CATEGORIES || []) {
+    const o = document.createElement('option');
+    o.value = g; o.textContent = g;
+    sel.appendChild(o);
+  }
+}
 function openShareModal() {
   const figs = shareSourceFigures();
   if (!figs.length) { toast('当前帧为空，先绘制或插入组件', 'info'); return; }
   const meta = Model.s.project.meta || {};
+  fillShareCategories();
   $('#shareName').value = shareDefaultName();
+  $('#shareCategory').value = suggestShareCategory(figs);
   $('#shareTeam').value = meta.teamName || '';
   $('#shareSource').value = meta.source || '';
   $('#shareDesc').value = '';
@@ -846,12 +870,13 @@ function makeShareComponent() {
   const team = $('#shareTeam').value.trim();
   const source = $('#shareSource').value.trim();
   const desc = $('#shareDesc').value.trim();
+  const category = $('#shareCategory').value || '趣味组件';
   const figs = shareSourceFigures();
   if (!figs.length) throw new Error('没有可导出的图形');
-  return RMU.buildComponentFile(name, figs, { team, source, desc });
+  return RMU.buildComponentFile(name, figs, { category, team, source, desc });
 }
 function saveSharedPreset(comp) {
-  RMU.customPresets.save(comp.name, comp.figs, { teamName: comp.team, source: comp.source, note: comp.desc });
+  RMU.customPresets.save(comp.name, comp.figs, { category: comp.category, teamName: comp.team, source: comp.source, note: comp.desc });
   renderPresets();
 }
 $('#btnShareComponent')?.addEventListener('click', openShareModal);
@@ -861,7 +886,7 @@ $('#shareExport')?.addEventListener('click', () => {
     saveSharedPreset(comp);
     downloadText(JSON.stringify(comp, null, 2), RMU.componentFilename(comp.name), 'application/json');
     closeModal('#modalShare');
-    toast(`组件「${comp.name}」已导出，并保存到趣味组件`, 'info');
+    toast(`组件「${comp.name}」已导出，并放入「${comp.category}」分类`, 'info');
   } catch (e) { toast('导出组件失败: ' + (e && e.message || e), 'error'); }
 });
 $('#shareCopy')?.addEventListener('click', async () => {
@@ -881,9 +906,9 @@ $('#componentFile')?.addEventListener('change', e => {
     try {
       const obj = JSON.parse(reader.result);
       const comp = RMU.parseComponent(obj);
-      RMU.customPresets.save(comp.name, comp.figs, { teamName: comp.team, source: comp.source, note: comp.desc });
+      RMU.customPresets.save(comp.name, comp.figs, { category: comp.category, teamName: comp.team, source: comp.source, note: comp.desc });
       renderPresets();
-      toast(`已导入组件「${comp.name}」到趣味组件`, 'info');
+      toast(`已导入组件「${comp.name}」到「${comp.category || '趣味组件'}」分类`, 'info');
     } catch (err) {
       toast('导入组件失败: ' + (err && err.message || err), 'error');
     }
@@ -952,42 +977,47 @@ function initDrawControls() {
 
 /* ============ 预设 ============ */
 function allPresetGroups() {
-  /* 战队整机置顶, 其次趣味组件, 再内置分组 */
   const built = RMU.presetGroups();
   const groups = {};
-  if (built['战队整机']) groups['战队整机'] = built['战队整机'];
-  if (built['串口联动']) groups['串口联动'] = built['串口联动'];
-  const shared = RMU.sharedComponents || [];
-  if (shared.length) groups['共享组件'] = shared;
-  const customs = RMU.customPresets.list();
-  if (customs.length) {
-    groups['趣味组件'] = customs.map(c => {
-      const meta = c.meta || {};
-      const teamName = String(meta.teamName || '').trim();
-      return {
-        id: 'custom:' + c.name,
-        name: c.name,
-        desc: meta.note || '用户保存的图形组',
-        origin: teamName ? 'team' : 'custom',
-        team: teamName,
-        source: meta.source || (teamName ? '来自趣味组件署名' : ''),
-        params: [],
-        build: () => JSON.parse(JSON.stringify(c.figs)),
-        _custom: true,
-      };
-    });
-  }
+  /* 战队整机/串口联动置顶, 其余内置分组保持原顺序 */
+  for (const k of ['战队整机', '串口联动']) if (built[k]) groups[k] = built[k].slice();
   for (const k of Object.keys(built)) {
-    if (!groups[k]) groups[k] = built[k];
+    if (groups[k]) continue;
+    groups[k] = built[k].slice();
+  }
+  const shared = RMU.sharedComponents || [];
+  for (const p of shared) {
+    const g = p.group || '共享组件';
+    (groups[g] = groups[g] || []).push(p);
+  }
+  const customs = RMU.customPresets.list();
+  for (const c of customs) {
+    const meta = c.meta || {};
+    const teamName = String(meta.teamName || '').trim();
+    const g = (RMU.normalizeComponentCategory && RMU.normalizeComponentCategory(meta.category)) || '趣味组件';
+    const p = {
+      id: 'custom:' + c.name,
+      name: c.name,
+      group: g,
+      desc: meta.note || '用户保存的图形组',
+      origin: teamName ? 'team' : 'custom',
+      team: teamName,
+      source: meta.source || (teamName ? '来自趣味组件署名' : ''),
+      params: [],
+      build: () => JSON.parse(JSON.stringify(c.figs)),
+      _custom: true,
+    };
+    (groups[g] = groups[g] || []).push(p);
   }
   return groups;
 }
+
 function renderPresets() {
   const box = $('#presetList');
   box.innerHTML = '';
   const groups = allPresetGroups();
   if (!(RMU.sharedComponents || []).length) {
-    box.appendChild(el('p', 'shared-empty', '共享组件库为空 · 选中图形后用右上「分享」导出，提交到 shared/index.json 即可全站共享'));
+    box.appendChild(el('p', 'shared-empty', '共享组件库为空 · 选中图形后用右上「分享组件」导出，提交到 shared/index.json 即可全站共享'));
   }
   const customCount = RMU.customPresets.list().length;
   const sharedCount = (RMU.sharedComponents || []).length;
@@ -2500,7 +2530,7 @@ $('#helpBody').innerHTML = `
 <tr><td class="mono">0x0101/0102/0103/0104</td><td>绘制 1/2/5/7 个图形 (15B/图形, 不足补零)</td></tr>
 <tr><td class="mono">0x0110</td><td>字符串 (15B 图形配置 + 30B 内容)</td></tr></table>
 <p>帧格式: <span class="mono-x">0xA5 | data_length | seq | CRC8 | 0x0301 | content_id | sender_id | receiver_id | payload | CRC16</span>。
-receiver_id = 机器人 ID + 0x100(选手端)。CRC16 为 IBM/ARC(0xA001, 初值 0xFFFF)。</p>
+receiver_id = 机器人 ID + 0x100(选手端)。2027 机器人 ID: 1 重装、3~5 步兵、6 空中、7 哨兵、8 飞镖、9 雷达; 2 保留; 10/11 基地/前哨。蓝方 +100。CRC16 为 IBM/ARC(0xA001, 初值 0xFFFF)。</p>
 <h3>南航 .rmui 导入</h3>
 <p>保留原始长名字与 Static/Update/Change 分组；协议名自动生成唯一 3 字节。
 若文件只有对象清单、坐标等几何为 null，会按网格摆放占位对象并在 toast 提示，请手动定位。</p>

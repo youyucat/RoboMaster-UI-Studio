@@ -1635,6 +1635,7 @@ RMU.customPresets = {
         teamName: String(m.teamName || '').trim().slice(0, 60),
         source: String(m.source || '').trim().slice(0, 160),
         note: String(m.note || '').trim().slice(0, 240),
+        category: (RMU.normalizeComponentCategory && RMU.normalizeComponentCategory(m.category)) || '趣味组件',
       },
       at: Date.now(),
     });

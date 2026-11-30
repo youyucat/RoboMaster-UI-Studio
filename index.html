@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130bn">
+<link rel="stylesheet" href="css/style.css?v=20261130bp">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -46,7 +46,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   </nav>
 
   <div class="menubar-right">
-    <select id="robotId" class="select" aria-label="机器人兵种"></select>
+    <select id="robotId" class="select" aria-label="机器人兵种" title="2027 兵种：重装 / 步兵 / 空中 / 哨兵 / 飞镖 / 雷达"></select>
     <button class="btn btn-primary" id="btnPlay" title="动态仿真: 组件跟随模拟信号联动 (P)">
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1.5 L10.5 6 L2 10.5 Z" fill="currentColor"/></svg>
       播放
@@ -63,7 +63,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="actionbar">
   <button class="tool-action" id="btnNewProject" title="新建工程 (Ctrl+N)">新建</button>
-  <button class="tool-action" id="btnOpen" title="导入 .json / .rmui 为新工程 (Ctrl+O)">导入</button>
+  <button class="tool-action" id="btnOpen" title="导入 .json / .rmui 为新工程 (Ctrl+O)">导入工程</button>
   <button class="tool-action" id="btnSaveNow" title="立即保存到浏览器 (Ctrl+S)">保存</button>
   <div class="menu" id="exportMenu">
     <button class="tool-action" id="btnExport" aria-haspopup="true" aria-expanded="false">导出 ▾</button>
@@ -179,8 +179,8 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
       <div class="tree-head">
         <h2 class="tree-title">组件 <span class="tree-count" id="presetCount"></span></h2>
         <div class="tree-actions">
-          <button class="tree-btn" id="btnImportComponent" title="导入 .rmuic.json 组件">导入</button>
-          <button class="tree-btn" id="btnShareComponent" title="导出选中图形为共享组件">分享</button>
+          <button class="tree-btn" id="btnImportComponent" title="导入 .rmuic.json 组件到组件库">导入组件</button>
+          <button class="tree-btn" id="btnShareComponent" title="导出选中图形为共享组件">分享组件</button>
         </div>
       </div>
       <button type="button" class="preset-source" id="presetSource" hidden></button>
@@ -368,6 +368,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
     <div class="modal-body">
       <p class="serial-hint" id="shareCount">将导出当前选中图形；没有选中时导出整个当前帧。文件可被他人导入本工具，也可提交到公共共享库。</p>
       <label class="field"><span>组件名</span><input type="text" id="shareName" maxlength="40" placeholder="例如：自瞄锁定框"></label>
+      <label class="field"><span>分类</span><select class="select" id="shareCategory"></select></label>
       <label class="field"><span>战队 / 作者</span><input type="text" id="shareTeam" maxlength="60" placeholder="例如：金陵科技学院CR战队"></label>
       <label class="field"><span>来源</span><input type="text" id="shareSource" maxlength="160" placeholder="原创 / 复刻工程 / 设计者 ID"></label>
       <label class="field field-top"><span>说明</span><textarea id="shareDesc" maxlength="240" rows="2" placeholder="组件用途、数据来源"></textarea></label>
@@ -454,15 +455,15 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130bn"></script>
-<script src="js/dynamic.js?v=20261130bn"></script>
-<script src="js/codegen.js?v=20261130bn"></script>
-<script src="js/projects.js?v=20261130bn"></script>
-<script src="js/model.js?v=20261130bn"></script>
-<script src="js/view.js?v=20261130bn"></script>
-<script src="js/presets.js?v=20261130bn"></script>
-<script src="js/shared.js?v=20261130bn"></script>
-<script src="js/main.js?v=20261130bn"></script>
-<script src="js/serial.js?v=20261130bn"></script>
+<script src="js/protocol.js?v=20261130bp"></script>
+<script src="js/dynamic.js?v=20261130bp"></script>
+<script src="js/codegen.js?v=20261130bp"></script>
+<script src="js/projects.js?v=20261130bp"></script>
+<script src="js/model.js?v=20261130bp"></script>
+<script src="js/view.js?v=20261130bp"></script>
+<script src="js/presets.js?v=20261130bp"></script>
+<script src="js/shared.js?v=20261130bp"></script>
+<script src="js/main.js?v=20261130bp"></script>
+<script src="js/serial.js?v=20261130bp"></script>
 </body>
 </html>

@@ -59,17 +59,17 @@ RMU.LIMITS = {
   bytesPerSec: 3720,    // 1000ms 字节预算(雷达/哨兵 5120)
 };
 
-/* 机器人兵种编号(附录二)。设计器不区分红蓝方: main 色由客户端按己方颜色渲染。 */
+/* 2027 机器人兵种编号(通信协议 V1.0.0 附录二)。2 为保留位; 10/11 是基地/前哨, 不是机器人兵种。
+ * 设计器不区分红蓝方: main 色由客户端按己方颜色渲染。蓝方机器人 ID = 红方 ID + 100。 */
 RMU.ROBOT_IDS = [
-  { id: 1,  label: '英雄' },
-  { id: 2,  label: '工程' },
-  { id: 3,  label: '步兵 3' },
-  { id: 4,  label: '步兵 4' },
-  { id: 5,  label: '步兵 5' },
-  { id: 6,  label: '空中' },
-  { id: 7,  label: '哨兵' },
-  { id: 9,  label: '飞镖' },
-  { id: 10, label: '雷达' },
+  { id: 1, label: '重装' },
+  { id: 3, label: '步兵 3' },
+  { id: 4, label: '步兵 4' },
+  { id: 5, label: '步兵 5' },
+  { id: 6, label: '空中' },
+  { id: 7, label: '哨兵' },
+  { id: 8, label: '飞镖' },
+  { id: 9, label: '雷达' },
 ];
 
 /* ---------- CRC(表与算法同南航实现, 逐字节一致) ---------- */
@@ -593,6 +593,7 @@ RMU.emptyProject = function() {
     frames: { 'default': [] },
     cur: 'default',
     robotId: 1,
+    robotSeason: 2027,
     bg: { enabled: true, opacity: 0.45, custom: null }, /* 客户端画面背景 */
     meta: { teamName: '', source: '', note: '' }, /* 战队/来源署名, 写入 json/rmui/C 注释 */
   };

@@ -97,7 +97,13 @@ const Model = {
     };
     if (RMU.Dynamic) p.dynamic = RMU.Dynamic.normalize(p.dynamic);
     delete p.team; /* 旧工程的红蓝方字段已废弃 */
-    if (p.robotId >= 100) p.robotId -= 100; /* 旧蓝方 ID 归一为兵种编号 */
+    if (p.robotSeason !== 2027) {
+      /* 2026 → 2027: 英雄/工程合并为重装; 飞镖/雷达编号前移 */
+      if (p.robotId >= 100) p.robotId -= 100;
+      const legacy = { 2: 1, 9: 8, 10: 9 };
+      if (legacy[p.robotId]) p.robotId = legacy[p.robotId];
+      p.robotSeason = 2027;
+    }
     if (!RMU.ROBOT_IDS.some(r => r.id === p.robotId)) p.robotId = 1;
     for (const fn of Object.keys(p.frames)) for (const f of p.frames[fn]) {
       if (RMU.Dynamic && f.dyn) f.dyn = RMU.Dynamic.normalizeDyn(f, p);

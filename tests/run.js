@@ -9,6 +9,7 @@ global.window = global.window || {};
 require('../js/protocol.js');
 require('../js/dynamic.js');
 require('../js/presets.js');
+require('../js/shared.js');
 require('../js/codegen.js');
 require('../js/serial.js');
 
@@ -123,8 +124,10 @@ test('rmui: export/import 保留 meta 与图形', () => {
 test('model: 不区分红蓝方, 仅保留兵种编号', () => {
   const p = RMU.emptyProject();
   assert.ok(!('team' in p), '工程不应再有 team 字段');
-  assert.deepStrictEqual(RMU.ROBOT_IDS.map(r => r.id), [1, 2, 3, 4, 5, 6, 7, 9, 10]);
-  assert.ok(RMU.ROBOT_IDS.every(r => !/红方|蓝方/.test(r.label)));
+  assert.deepStrictEqual(RMU.ROBOT_IDS.map(r => r.id), [1, 3, 4, 5, 6, 7, 8, 9]);
+  assert.ok(RMU.ROBOT_IDS.some(r => r.label === '重装'), '缺少 2027 重装兵种');
+  assert.ok(RMU.ROBOT_IDS.every(r => !/红方|蓝方|英雄|工程/.test(r.label)));
+  assert.strictEqual(p.robotSeason, 2027);
   assert.strictEqual(RMU.MAIN_RGB, '#FF4546');
 });
 
@@ -180,6 +183,21 @@ test('presets: 摩擦轮开关灯带 0/1 信号与状态颜色映射', () => {
   pr.dynamic = RMU.Dynamic.normalize({ signals: p.signals });
   assert.strictEqual(RMU.Dynamic.apply(dot, pr, 0).color, 'main');
   assert.strictEqual(RMU.Dynamic.apply(dot, pr, 3).color, 'green');
+});
+
+test('shared: 组件分类写入/读取与非法分类回退', () => {
+  assert.ok(RMU.COMPONENT_CATEGORIES.includes('指示灯组'));
+  assert.strictEqual(RMU.normalizeComponentCategory('指示灯组'), '指示灯组');
+  assert.strictEqual(RMU.normalizeComponentCategory('不存在的分类'), '');
+  const comp = RMU.buildComponentFile('分类测试', [
+    { type: 'round', x: 10, y: 10, r: 4, width: 2, color: 'green', layer: 0 },
+  ], { category: '指示灯组', team: 'CR', source: '测试' });
+  assert.strictEqual(comp.category, '指示灯组');
+  assert.strictEqual(RMU.parseComponent(comp).category, '指示灯组');
+  const fallback = RMU.buildComponentFile('无分类', [
+    { type: 'round', x: 10, y: 10, r: 4, width: 2, color: 'green', layer: 0 },
+  ], {});
+  assert.strictEqual(fallback.category, '趣味组件');
 });
 
 test('bin: 导出帧数与串口帧一致', () => {

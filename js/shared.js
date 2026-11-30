@@ -2,7 +2,7 @@
  * RM-JIT-UI / shared.js —— 共享组件库
  *
  * 组件文件格式 (.rmuic.json):
- * { version:1, kind:"rmuic", name, team, source, desc, figs:[...] }
+ * { version:1, kind:"rmuic", name, category, team, source, desc, figs:[...] }
  *
  * 公共共享库读取同目录 shared/index.json；GitHub Pages 上即全站共享。
  * 没有后端写权限，所以公共收录通过仓库 PR/Issue 完成；本地导入/导出
@@ -20,6 +20,13 @@ const num = (v, lo, hi, d = 0) => {
 };
 
 function text(v, max) { return String(v == null ? '' : v).replace(/[\r\n]+/g, ' ').trim().slice(0, max); }
+
+/* 组件分类与内置组件库分组保持一致 */
+const CATEGORIES = ['准星/瞄具', '发射机构', '热量管理', '底盘与能量', '血量与增益', '指示灯组', '比赛信息', '场地交互', '信息面板', '基础图形', '趣味组件'];
+function category(v) {
+  const s = text(v, 40);
+  return CATEGORIES.includes(s) ? s : '';
+}
 
 function sanitizeFigure(raw) {
   if (!raw || typeof raw !== 'object' || !TYPES.has(raw.type)) return null;
@@ -82,6 +89,7 @@ function parseComponent(obj) {
   if (!figs.length) throw new Error('组件里没有可用图形');
   return {
     name: text(obj.name, 40) || '导入组件',
+    category: category(obj.category ?? obj.group),
     team: text(obj.teamName ?? obj.team, 60),
     source: text(obj.source, 160),
     desc: text(obj.desc ?? obj.note, 240),
@@ -96,7 +104,7 @@ function makeSharedPreset(comp, index) {
   return {
     id,
     name: text(comp.name, 40) || '共享组件 ' + (index + 1),
-    group: '共享组件',
+    group: category(comp.category ?? comp.group) || '共享组件',
     origin: 'shared',
     team: text(comp.team, 60),
     source: text(comp.source, 160),
@@ -140,6 +148,8 @@ RMU.loadSharedComponents = async function() {
   }
 };
 
+RMU.COMPONENT_CATEGORIES = CATEGORIES;
+RMU.normalizeComponentCategory = category;
 RMU.parseComponent = parseComponent;
 RMU.sanitizeComponentFigures = sanitizeFigures;
 
@@ -164,6 +174,7 @@ RMU.buildComponentFile = function(name, figs, meta) {
     version: 1,
     kind: 'rmuic',
     name: text(name, 40) || '我的组件',
+    category: category(meta && meta.category) || '趣味组件',
     team: text(meta && meta.team, 60),
     source: text(meta && meta.source, 160),
     desc: text(meta && meta.desc, 240),
