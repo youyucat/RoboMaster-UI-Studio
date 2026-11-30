@@ -1,250 +1,459 @@
-# RoboMaster UI-Studio · RoboMaster 裁判系统 UI 设计仿真器
+# RoboMaster UI-Studio
 
-在网页里画出 RoboMaster 客户端上的自定义 UI —— 所见即实机，导出即下位机代码。
+**RoboMaster 裁判系统 0x0301 UI 设计器 + 客户端仿真器。**  
+在浏览器里画出客户端 UI，按真实协议校验、播放、导出 C；也把别人的 C 工程 / ELF 固件导进来，按真实 0x0301 帧跑起来。
 
-> 如果这个工具帮到你，欢迎去 [GitHub 仓库](https://github.com/youyucat/RoboMaster-UI-Studio) 点一个免费的小星星。
+[在线使用](https://youyucat.github.io/RoboMaster-UI-Studio/) · [详细图文教程](docs/post/RoboMaster-UI-Studio-%E4%BB%8B%E7%BB%8D%E5%B8%96.md) · [论坛帖子 DOCX](docs/RoboMaster-UI-Studio-%E4%BB%8B%E7%BB%8D%E5%B8%96.docx) · [测试报告](docs/TEST_REPORT.md)
 
-![预览](assets/client-bg.png)
+> 这是免费开源的社区工具。如果它帮你少调了一晚上串口，欢迎去 [GitHub 仓库](https://github.com/youyucat/RoboMaster-UI-Studio) 点一个免费的小星星。
 
-## 它能做什么
+![设计工作区总览](docs/post/images/design-01-overview.png)
 
-- **自主绘制**：8 种协议图形（直线/矩形/正圆/椭圆/圆弧/字符/整数/浮点），拖拽创建、手柄编辑、方向键微调、撤销重做、多帧管理；修复了绘制只落点的问题
-- **工业工作区**：顶部模式栏（绘制 / 工程 / 图层 / 组件）+ 通用操作栏；左侧内容随模式切换，工程与图层均为 VS Code Explorer 式折叠树（chevron / 文件图标 / 选中行 / 拖拽）；右侧窄属性与校验栏；画布优先布局
-- **多工程管理**：工程保存在浏览器工程树中，导入 `.json` / `.rmui` 默认新增工程，不再覆盖当前设计；工程可新建、切换、F2/双击重命名、删除
-- **多选与快捷键**：图层树支持 `Ctrl+点击` 逐个加减、`Shift+点击` 连续范围；画布 `Ctrl/Shift+点击` 多选；`Ctrl+S/O/N/Z/Y/A/C/V/D`、`Ctrl+0/1`、`Ctrl+±` 等 Windows 习惯快捷键
-- **预设组件库**：44 个按功能分类的比赛组件（准星/发射机构/热量/底盘能量/血量增益/指示灯/比赛信息/场地交互/信息面板/基础图形），每个组件参数可调、部分带动画演示
-- **战队同款**：组件设计基于公开战队工程与实战惯例沉淀，覆盖摩擦轮状态、弹速表、枪管热量、缓冲能量、超级电容等真实比赛 UI 需求
-- **图片转 Logo**：上传图片 → 三种模式：**彩色色块**（默认·颜色识别：中位切分量化 + 离群特征色救援 → HSV 色相优先映射协议九色 → 多数滤波去噪 → 全局条带网格逐色分段 → 按面积分层）、**实心剪影**（背景色剔除 + 条带无缝填充）、**丝印轮廓**（边界追踪 + Douglas-Peucker 平滑）→ 自动分层分帧（每层 ≤7 图硬约束，超预算自适应收缩）、插图画布中心、可存为趣味组件复用、支持绘制过程动画
-- **客户端仿真**：1920×1080 坐标系（原点左下角 Y 向上）、弧线 0°=12 点钟顺时针、协议九色渲染、main 色由客户端按己方颜色渲染（设计器不区分红蓝方）、客户端画面背景可换可调透明度
-- **2027 兵种**：重装 / 步兵 / 空中 / 哨兵 / 飞镖 / 雷达；设计器不区分红蓝方，旧 2026 英雄/工程/飞镖/雷达 ID 自动迁移到 2027 编号
-- **协议校验**：名称 3 字节 ASCII、坐标 0~2047、每层 ≤7 图、字符 ≤30 字节——实时校验、点击定位；C 代码生成前额外校验 C 标识符/文本安全/30Hz 带宽预算
-- **精确编辑**：拖动/绘制/手柄自动吸附到其他图元边/中心/屏幕中心，显示对齐辅助线（`G` 开关，`Alt` 临时关闭，`Shift` 约束水平/垂直/正方形）；多选后右键可左/中/右/顶/中/底对齐与水平/垂直等距
-- **动效仿真**：组件绑定模拟信号（功率爬升/热量累积/血量变化/倒计时…），播放时全组件联动；支持循环播放与 0.5×~4× 变速；RGB 自由选色（导出时自动映射到最近协议色，画布所见即所得）
-- **南航 `.rmui` 导入**：保留原始对象名/分组；长名字自动生成唯一 3 字节协议名；只有对象清单、几何为 `null` 的模板会按网格摆放占位对象并提示，不再全部叠在原点
-- **动态 UI**：工程级信号（正弦 / 三角 / 锯齿 / 方波 / 步进）+ 图形属性绑定；支持 X/Y、终点、半径、线宽、起止角、文本数值、状态文本/颜色映射与手动固定值注入；「+ 开关」一键创建 0/1 状态切换（红/绿、关/开），播放时联动，随工程保存
-- **工程内 C 代码**：工程树「C 代码」打开可编辑工作区，支持混合/静态/动态、文件页签、保存到工程、重新生成、下载；导出 C 时优先使用工程内版本
-- **C 代码反向导入**：导入工程/组件支持本工具 `rm_ui.c`、南航 RM_UI_Generator 指针+宏+strcpy 格式、指定初始化结构体、`referee_ui_*_draw(...)` 函数调用风格，以及原始 0x0301 字节数组；导入 C 会自动关闭参考背景并退出播放；导入后工程树会出现「C 状态」：自动提取 `app.spin_mode/friction_on/loader_on/load_mode/fire_tier/auto_aim` 等字段，支持三元表达式与 switch/case；对于用「状态变量 + 坐标数组」切换高亮框的工程（已用开源 RoboGrinder 实测），会提取成 `geomMap` 几何状态，选择 OFF/AID/LOCK、NORM/BOOST 等真实模式时高亮框按 C 坐标移动；无法归因的 Change 状态会退化为每个对象的手动状态列表。选择真实模式即可按 C 映射切换文本/颜色/位置；默认固定为 C 初始化模式，不会乱轮播，「自动」仅用于逐个查看状态；C 可多选 `.c`/`.h`（头文件提供宏），解析帧、图形、文本、数值、颜色/图层与署名；导入文本按裁判系统等宽字符格排版，状态框与字符串位置对齐
-- **ELF 固件导入**：直接选 `.elf / .axf / .out`，优先用 DWARF 调用点还原 `ui_init()` 里的绘制调用（已用本机真实 ARM Cortex-M4 工程验证，20 图/状态文本全部对上），其次扫描 0x0301 整帧（CRC8/CRC16）、无帧头 payload、15 字节图形表；恢复成可编辑工程。串口「快速测试」也有「回放 ELF」，不建工程直接镜像，并在迷你条生成「小陀螺 / 摩擦轮 / 拨弹盘 / 发射 / 发射档 / 热量档」动态状态选择（菜单向上弹出，三档/四档完整），切换时真实编码 0x0301 帧喂给解码器；「自动演示」会轮播所有状态；「时间线」可录制状态切换顺序/间隔，原速回放并导出 `.json`。不执行固件，运行时拼装/压缩的 UI 无法静态恢复。详见 [docs/ELF_IMPORT.md](docs/ELF_IMPORT.md)
-- **F2 / Explorer 交互**：工程与帧支持 F2 / 双击改名；工程树可一键「复制」当前工程或从「模板」新建（空白/步兵基础 HUD/哨兵基础 HUD）；工程树仅保留工程与帧，图层由顶部模式切换
-- **战队署名 / 来源**：顶栏与组件库顶部显示当前工程来源，点击即可编辑战队、作者/来源与备注；署名写入 `.json` / `.rmui` 的 `meta`，并附在生成的 C 代码头注释与 README 中，不进入 0x0301 协议数据（`.bin` 是纯协议帧，不携带署名）
-- **串口闭环**：顶栏「串口」→ Web Serial。**To Referee** 自动清屏后按 50ms/包发当前 Frame；**From Robot** 校验长度/CRC8/CRC16，解码 0x0100/0101/0102/0103/0104/0110，镜像 add/update/remove/删除图层/清屏到画布；监视时自动收起面板为浮动条，画布可见。0x0301 没有 Frame 字段，一次监视一屏。串口面板内置**协议回环自检**：当前帧 + 固定 8 类型样例分别按整包和逐字节喂给同一解码器，核对 CRC、包数、图形数、几何/文本/数值。**From Robot 可录制**原始 0x0301 字节：下载 `.bin` 快速回放，或下载带时间戳的 `.json` 按原始节奏回放；录制开始时会自动把当前镜像整屏作为 t=0 快照。
-- **虚拟串口（无需接线）**：串口面板切换到「虚拟串口」，可下载一键启动 `.bat` 或运行 `node tools/vserial-bridge.js`，点一次「连接虚拟口」即自动连接并开始监视；测试程序通过 TCP `127.0.0.1:8766`、com0com 虚拟 COM 对或 HTTP `/send` 把 0x0301 字节送进仿真器，也可反向接收仿真器发出的帧。另有「快速测试」：一键回放当前帧、导入 `.bin`、回放 ELF、粘贴 Hex，不需要串口/网桥。附带 `vserial-send.js` 与 C 头文件 `vserial_tcp.h`。详见 [docs/VIRTUAL_SERIAL.md](docs/VIRTUAL_SERIAL.md)
-- **状态场景预设 / 手动补状态 / 时间线**：C 状态面板可把「小陀螺/摩擦轮/拨弹盘/发射/发射档/热量档」的当前组合保存为命名场景，一键应用/删除，随工程保存；适合复现「摩擦轮开 + 射速 BURST」这类比赛状态；DWARF 缺失的图形还能手动添加文本/颜色状态；快速测试迷你条可录制状态切换时间线并原速回放。
-- **工程组件库**：组件库右上「分享组件」选择分类后直接保存到**当前工程**（含「战队预设」分类），随工程 `.json` 保存，不需要 GitHub；「导入组件」支持 `.rmuic.json` 与 `rm_ui.c`。公共 `shared/index.json` 仍作为可选的社区分享
-- **一键导出**：
-  - **下位机 C 代码 2.1**：混合（推荐，静态对象只发一次 + 数字/绑定对象按变化更新）、静态（手动 update/remove）、动态（全量 memcmp diff）三种模式；`redraw_step/redraw_all` 重连自愈、`tick(now_ms)` 34ms 门限、remove 生命周期与 shown 状态、3/4/6 图不再零填充（2+1/2+2/5+1）、`clear_owned` 只删自己对象、`rm_ui_seq` 可同步、raw/payload/native 三种后端模板、文本定宽补齐、类型化 setter、15B/45B 静态断言、源工程哈希与对象清单、可复现无时间戳；`rm_ui.h/.c + rm_ui_port.h + README + 诊断`，`gcc -Wall -Wextra -Werror` 三后端均可编译
-  - 串口帧二进制 `.bin`（配合串口助手直发）
-  - 画布 PNG（1920×1080 透明底，按图层排序）
-  - 画布 SVG（矢量，文字/线条/弧线可缩放）
-  - 南航 RM-UI-Designer `.rmui` v2 格式（格式双向兼容；C 代码语义差异见下方“互操作说明”）
-  - 本工具工程 `.json`
-- **网页端 / 本地端同源**：零构建、纯静态、`file://` 双击可用；已接入 PWA manifest + service worker，可安装到桌面并离线打开；后续用 Tauri 打包即为本地 exe
+## 两个核心能力
+
+### 1. 设计
+
+从空白画布或模板开始，画 0x0301 支持的图形，管理图层和帧，绑定动态信号，实时校验协议，导出可编译的 C 代码和多种中间格式。
+
+- 1920×1080、原点左下、Y 向上、圆弧 0°=12 点钟顺时针的真实客户端坐标系
+- 8 种协议图形 + 三角/菱形/五边/六边/星形/箭头/圆角/自由画笔
+- 拖拽绘制、手柄编辑、吸附/对齐辅助线、多选、框选、撤销重做、方向键微调
+- 0~9 图层，拖拽改层，`Ctrl+点击` 逐个加减，`Shift+点击` 连续范围
+- 工程级动态信号：正弦/三角/锯齿/方波/步进 + 文本/颜色/几何属性绑定
+- 44 个按功能分类的比赛组件，支持工程内组件库与分类分享
+- 名称 3 字节、坐标范围、每层 7 图、文本 30B、C 标识符、30Hz 带宽实时校验
+- 多帧、工程模板、参考背景、PNG/SVG、`.bin`、南航 `.rmui`、工程 JSON
+
+### 2. 仿真
+
+仿真器不是只播放设计器自己生成的图。它按 0x0301 解码，所以别人的 C 工程、ELF、`.bin`、串口抓包、Hex 都能进来。
+
+- **C 工程导入**：本工具 `rm_ui.c`、南航 RM_UI_Generator、结构体初始化、原始 0x0301 数组、`referee_ui_*_draw` 调用、RoboGrinder 坐标状态机
+- **C 状态模拟**：从 `app.*`、三元表达式、`switch/case`、状态枚举 + 坐标数组提取真实模式；默认固定为 C 初始化状态，不乱轮播
+- **ELF 固件导入**：优先 DWARF 初始化绘制调用，其次完整 0x0301 帧、无帧头 payload、15B 图形表
+- **快速测试**：回放当前帧、`.bin`、ELF、粘贴 Hex，不需要串口和网桥
+- **动态状态条**：小陀螺/摩擦轮/拨弹盘/发射/发射档/热量档，点选即发真实 0x0301 帧
+- **场景预设 / 手动补状态 / 自动演示 / 时间线**：复现“摩擦轮开 + BURST”等组合，录状态序列并原速回放
+- **真实串口**：Web Serial，To Referee 发送，From Robot 镜像 add/update/remove/清屏
+- **虚拟串口**：浏览器 WebSocket ↔ 本机网桥 ↔ TCP/COM/HTTP，无需接线
+- **录制回放**：原始 `.bin` + 带时间戳 `.json`，t=0 快照，按原节奏回放
+- **协议回环自检**：当前帧 + 固定样例，整包/逐字节喂同一解码器，核对 CRC、包数、图形和文本
 
 ## 快速开始
 
+### 在线
+
+<https://youyucat.github.io/RoboMaster-UI-Studio/>
+
+零构建静态站点，支持 PWA 安装和离线打开。
+
+### 本地
+
 ```bash
-# 任选其一
-python -m http.server 8765        # http://127.0.0.1:8765
-# 或直接双击 index.html（file:// 亦可运行）
+python -m http.server 8642
+# 打开 http://127.0.0.1:8642/
 ```
 
-操作：`V/L/R/C/E/A/T/I/F` 切工具 · `Del` 删除 · `Ctrl+N/O/S` 新建/导入/保存 · `Ctrl+Z/Y/C/V/D/A` · `Ctrl+0/1` 适配/100% · `Ctrl+±` 缩放 · 方向键微调 · 左键拖拽平移 · Shift+拖拽框选 · 滚轮缩放 · 右键菜单 · `G` 吸附 · `P` 播放 · `F1` 协议速查
-多选：图层树 `Ctrl+点击` 加减、`Shift+点击` 范围；画布 `Ctrl/Shift+点击`。右键可对齐/等距，或 `Alt+L/H/R/T/V/B` 对齐、`Alt+D` / `Alt+Shift+D` 等距；`Alt` 临时关闭吸附，`Shift` 约束水平/垂直/正方形。
-画布双击文字可直接内联编辑；图层树把图形行拖到其他 `LAYER` 可改图层；均可 `Ctrl+Z` 撤销。
+也可直接双击 `index.html` 以 `file://` 运行。虚拟串口网桥需要 Node.js 18+：
 
-### 状态开关（摩擦轮 / 自瞄 / 拨弹盘）
+```bash
+node tools/vserial-bridge.js
+# WebSocket 127.0.0.1:8765/ws
+# TCP       127.0.0.1:8766
+# HTTP      http://127.0.0.1:8765/send
+```
 
-1. 选中要变色的图形（圆点、文字、矩形均可）→ 右侧属性「动态绑定」→「+ 开关」。
-2. 工具自动创建 0/1 步进信号，效果设为「状态切换」，颜色映射默认 `0:main, 1:green`（main = 己方色，由客户端渲染）。
-3. 「关 / 己方」「开 / 绿」固定预览；「自动」清除固定值，播放时按 step 步值轮换。
-4. 同一开关信号可以绑多个图形：例如灯珠变红/绿，同时文字 OFF/ON，一起联动。
-5. 组件库「摩擦轮开关灯」已内置完整示例，插入后自动选中灯珠，属性面板直接可切换。
+### 五分钟走一遍
 
-### 五种波形
+1. 顶部 **工程 → 模板 → 步兵基础 HUD**，生成 26 图示例。
+2. 顶部 **绘制**，用 `L/R/C/E/A/T/I/F` 或左侧形状改图。
+3. 选中血量条，右侧属性改坐标、颜色、图层；看底部校验和带宽。
+4. **工程 → 动态逻辑**，改“枪管热量”的波形/周期；选中图形 → 启用信号驱动。
+5. 点 **播放**，看循环和变速；点 **C 代码** 看生成物。
+6. **导出 ▾ → 下位机 C 代码 · 混合**（推荐），或 `.bin` / PNG / SVG / `.rmui` / JSON。
+7. 顶部 **串口 → 快速测试 → 回放当前帧**，看解码后的客户端效果。
 
-| 波形 | 含义 | 典型用途 |
+## 设计工作流
+
+### 模板与工程
+
+工程模式左侧是 Explorer 式树：多工程、帧、C 代码、C 状态、动态逻辑。导入 `.json` / `.rmui` / C / ELF 默认**新增工程**，不覆盖当前设计。
+
+![工程模板](docs/post/images/design-02-templates.png)
+
+- 新建 / 复制 / 模板 / 加帧
+- 双击或 `F2` 改工程名/帧名
+- 自动保存到 `localStorage`，保留上一版 `.bak`
+- 顶栏来源入口填写战队/作者/备注，写入 `.json`、`.rmui` 的 `meta` 和 C 注释，不进入 0x0301 数据
+
+### 绘制与编辑
+
+![绘制工具](docs/post/images/design-03-drawing.png)
+
+常用快捷键：
+
+```text
+V 选择   T 字符   L 直线   R 矩形   C 正圆   E 椭圆   A 圆弧   I 整数   F 浮点
+Del 删除   Ctrl+Z/Y 撤销/重做   Ctrl+0 适配   Ctrl+1 100%   Ctrl+± 缩放
+G 吸附   P 播放   F1 协议速查
+Shift 约束水平/垂直/正方形   Alt 临时关闭吸附
+```
+
+- 左键拖空白平移，滚轮缩放，`Shift+拖拽` 框选
+- 画布 `Ctrl/Shift+点击` 多选；图层树 `Ctrl+点击` 加减、`Shift+点击` 范围
+- 右键对齐/等距/复制/删除；`Alt+L/H/R/T/V/B` 对齐，`Alt+D` 等距
+- 画布双击文字内联编辑；图层树拖行改层
+
+### 属性与图层
+
+![属性面板](docs/post/images/design-04-property.png)
+
+![图层管理](docs/post/images/design-05-layers.png)
+
+每个属性都直接对应协议字段：名称、图层、坐标、半径/横纵轴、起止角、字号、数值、颜色、线宽。颜色支持协议九色和自定义 RGB；自定义色导出时映射到最近协议色。`Main` 是枚举 0，由客户端按己方颜色渲染。
+
+### 动态 UI
+
+![动态逻辑](docs/post/images/design-07-dynamic-logic.png)
+
+工程级信号有最小值、最大值、周期、单位、步值、固定值。波形：
+
+| 波形 | 行为 | 用途 |
 |---|---|---|
-| `sine` 正弦 | 平滑往复 | 枪管热量、底盘功率缓变 |
-| `triangle` 三角 | 线性上升/下降 | 血量、电量等往复量 |
-| `saw` 锯齿 | 线性爬升后瞬间归零 | 充能、周期计时 |
-| `square` 方波 | 最小值/最大值硬切换 | 开关量、闪烁 |
-| `step` 步进 | 按「步值」列表逐段切换 | 档位、状态机、0/1 开关 |
+| `sine` | 平滑往复 | 热量、功率 |
+| `triangle` | 线性升降 | 血量、电量 |
+| `saw` | 爬升后归零 | 充能、计时 |
+| `square` | 最小/最大硬切 | 闪烁、开关 |
+| `step` | 按步值逐段 | 档位、状态机 |
 
-周期 = 一整轮秒数；固定值 = 模拟串口当前状态；步值用逗号分隔（如 `0,1` 或 `0,1,2`），状态文本在属性面板的「状态文本」里映射（如 `0:OFF, 1:ON`）。
+绑定效果支持 X/Y、终点、半径、横轴/纵轴、起止角、线宽、字号、文本数值、状态切换（文本/颜色）、颜色档位。
 
-### C 代码混合模式（推荐）
+状态开关：
 
-导出菜单默认就是「混合」。生成代码把一帧分成静态组和动态组：
+1. 选中图形 → 属性面板 **+ 开关**；
+2. 自动创建 0/1 步进信号，效果“状态切换”，默认 `0:main, 1:green`；
+3. 固定值预览“关/己方色”“开/绿色”；清除后播放轮换；
+4. 同一信号可绑多个图形，让灯珠和 `OFF/ON` 文字一起变。
 
-- **静态组**：未绑定动态的直线/矩形/圆/椭圆/圆弧/文字，只在 `init()` 和 `remove()` 发送，`update()` 完全不重发。
-- **动态组**：所有整数/浮点对象，以及属性面板启用了「动态绑定」的图形/文字；`update()` 用 `memcmp` 只检查这些对象，变化才发包。
-- 例：`POWER:` 是静态文字，`35` 是整数对象。改 `35` 后调用 `update()`，只会发送 `35`，不会重发 `POWER:`。
-- 运行时需要改的文字，在属性面板启用动态绑定；未绑定文字按静态处理。
-- `POWER:` 与 `35` 必须是两个对象（文字 + 整数/浮点）；协议不支持只替换同一个字符串里的局部内容。
-- 属性面板的「动态绑定」标题会显示 `C:动态` / `C:静态`；生成的 README 也会列出每帧的静态/动态图形与文字数量，方便核对。
+状态文本示例：
 
-仍可在工程树「C 代码」或导出菜单里切换静态、动态两种旧模式；旧模式主要用于手动刷新或全量 diff 对照。
+```text
+0:OFF [RMB], 1:ON [RMB]
+```
 
-## 协议速查（2027 通信协议 V1.0.0；0x0301 UI 结构与 2026 一致）
+### 组件库与分享
+
+![组件库](docs/post/images/design-06-components.png)
+
+![分享组件](docs/post/images/design-10-share-component.png)
+
+- 44 个预设，按准星/发射/热量/底盘能量/血量增益/指示灯/比赛信息/场地交互/信息面板分类
+- 来源分 `官方` / `CR` / `战队名` / `通用`，能确证归属的才标战队，不编造
+- 选中图形或整组 → **分享组件** → 选分类、填名称/战队/来源/说明
+- 保存到当前工程组件库，随工程 JSON 保存；可下载 `.rmuic.json` 发给队友
+- **导入组件**支持 `.rmuic.json`、C（多选 `.c/.h`）、ELF
+
+### 校验、C 代码与导出
+
+![工程内 C 代码](docs/post/images/design-08-code-editor.png)
+
+![导出菜单](docs/post/images/design-09-export.png)
+
+工程树 **C 代码** 可查看/编辑 `rm_ui.h`、`rm_ui.c`、`rm_ui_port.h`、`README.md`、`CMakeLists.txt` 和诊断；保存到工程后，导出优先使用工程内版本。
+
+导出格式：
+
+| 格式 | 用途 |
+|---|---|
+| C 代码 · 混合 | **推荐**，静态只发一次 + 动态 diff |
+| C 代码 · 静态 | 手动 `update/remove` 整组发送 |
+| C 代码 · 动态 | 全量 `memcmp` diff + 拆包 |
+| `.bin` | 一屏完整 0x0301 帧 |
+| PNG | 1920×1080 透明底 |
+| SVG | 矢量，文字/线条/弧线可缩放 |
+| `.rmui` | 南航设计器格式层兼容 |
+| `.json` | 完整工程（帧/图层/动态/组件/场景/代码/署名） |
+
+## 仿真工作流
+
+### 导入 C 工程
+
+![导入 C 工程](docs/post/images/sim-01-c-import.png)
+
+**工程 → 导入工程**，选择 `.c/.h`（可多选）。导入器支持：
+
+- 本工具 `rm_ui.c`
+- 南航 RM_UI_Generator 指针 + 宏 + `strcpy`
+- 静态/点号/指定初始化结构体
+- 原始 0x0301 字节数组
+- `referee_ui_*_draw(...)` 调用
+- 通用三元表达式 / `switch/case`
+- RoboGrinder `Char_Draw` + 坐标数组状态机
+
+导入后自动关闭参考背景、退出播放，图形可拖拽、双击编辑。文本按裁判系统等宽字符格排版。
+
+### C 状态：按代码里的真实模式切换
+
+![C 状态模拟](docs/post/images/sim-02-c-state.png)
+
+工程树 **C 状态** 会列出从代码提取的字段，例如底盘 `NORM/BOOST`、小陀螺 `FOLL/SPIN`、CV `OFF/AID/LOCK`、枪管 `OFF/AUTO/SEMI`、弹舱 `OFF/OPEN`。
+
+- 选择模式后画布立即切换；播放时固定所选模式
+- **全部自动** 仅用于逐个查看，不是固件逻辑
+- **场景预设** 保存“摩擦轮开 + BURST”等组合，一键应用
+- **手动补状态** 给 DWARF/C 没覆盖的图形添加文本/颜色状态
+- 状态变量 + 坐标数组切换高亮框时，生成 `geomMap`，按 C 坐标移动
+
+### 导入 ELF
+
+![导入 ELF](docs/post/images/sim-03-elf-import.png)
+
+支持 `.elf / .axf / .out`。提取顺序：
+
+1. 完整 0x0301 帧（CRC8/CRC16 全对才采用）
+2. DWARF `DW_TAG_GNU_call_site` 初始化绘制调用
+3. 无帧头 payload（0x0101/0102/0103/0104/0110）
+4. 15B 图形表启发式（仅 stripped 固件，带警告）
+
+只取绘制调用最多的初始化函数，避免混入运行时状态。需要 `-g`。真实 ARM Cortex-M4 工程已验证恢复 20 图，坐标/颜色/状态文本全部对上。
+
+ELF 导入不执行固件、不反编译 C。没有 DWARF 或运行时拼装的 UI，请用完整帧、串口抓包、`.bin` 回放或 C 源码。
+
+### 快速测试 ELF / 自动演示 / 时间线
+
+![ELF 快速测试](docs/post/images/sim-04-elf-quick.png)
+
+![自动演示](docs/post/images/sim-05-auto-demo.png)
+
+![时间线](docs/post/images/sim-07-timeline.png)
+
+- **串口 → 快速测试 → 回放 ELF**：不建工程，直接镜像
+- 迷你条出现 6 个状态，点选发真实 0x0301 帧；菜单向上弹出
+- **自动演示**轮播状态；**时间线**录制切换顺序/间隔，原速回放并导出 JSON
+- 时间线记录的是操作序列，不是执行固件逻辑
+
+### 串口、虚拟串口与录制
+
+![串口闭环](docs/post/images/sim-06-serial-panel.png)
+
+![串口录制](docs/post/images/sim-08-serial-record.png)
+
+**真实串口**：Web Serial，115200 8N1。To Referee 先 0x0100 清屏再按 50ms/包发当前 Frame；From Robot 校验长度/CRC 并镜像 add/update/remove/清屏。
+
+**虚拟串口**：串口面板选“虚拟串口”，下载一键启动 `.bat`，或：
+
+```bash
+node tools/vserial-bridge.js
+```
+
+点 **连接虚拟口** 自动监视并收起面板。测试程序可以通过：
+
+- TCP `127.0.0.1:8766`
+- com0com 虚拟 COM 对
+- HTTP `POST http://127.0.0.1:8765/send`
+
+把 0x0301 原始字节送进浏览器；仿真器“发送当前帧”也会反向写到 TCP/COM。
+
+**快速测试**四个按钮（当前帧 / `.bin` / ELF / Hex）完全不需要网桥。**录制**会保存原始 `.bin` 和带时间戳 `.json`，t=0 快照让回放从整屏开始。
+
+**协议自检**用当前帧 + 固定样例，整包和逐字节喂同一解码器，核对 CRC、包数、图形数、文本。
+
+## C 代码生成 2.1
+
+### 三种模式
+
+| 模式 | 行为 |
+|---|---|
+| **混合（推荐）** | 静态图形/文字只在 `init/remove` 发；整数/浮点/绑定对象在 `update` 里 `memcmp` diff |
+| 静态 | `update` 整组重发，手动控制 |
+| 动态 | 全量 diff + 拆包 |
+
+`POWER:` 是静态文字，`35` 是整数对象；改 `35` 只发 `35`。协议不支持替换同一个字符串的局部内容，所以静态标签和动态数值必须拆成两个对象。
+
+### 三种后端
+
+`rm_ui_port.h` 通过 `RM_UI_BACKEND` 选择：
+
+- **raw**：生成完整帧（含 CRC8/CRC16），实现 `RM_UI_WRITE(buf, len)`
+- **payload**：生成内容头 + payload，实现 `RM_UI_SEND_CONTENT(content_id, payload, len)`
+- **native**：结构化对象，实现 `RM_UI_NATIVE_FIGURE` / `RM_UI_NATIVE_TEXT`
+
+### 生命周期
+
+```c
+void rm_ui_<frame>_init(void);
+void rm_ui_<frame>_update(void);
+void rm_ui_<frame>_remove(void);
+void rm_ui_<frame>_clear_owned(void);
+void rm_ui_<frame>_redraw_step(void);
+void rm_ui_<frame>_redraw_all(void);
+uint8_t rm_ui_<frame>_tick(uint32_t now_ms);
+```
+
+- `clear_owned()` 只删本帧对象，不整层清空
+- `redraw_step()` 每次补发 1 个 ADD，重连后逐步自愈
+- `tick(now_ms)` 34ms 门限，返回本次发包数
+- 按 7/5/2/1 拆包，3/4/6 图不补零
+- `shown` 状态避免未显示就 remove
+- `rm_ui_seq_set()` 同步序列号
+- `rm_ui_text_set_width()` 定宽补空格、UTF-8 安全、不用 `printf`
+- line/rect/circle/ellipse/arc 类型化 setter
+- `_Static_assert` 保证 15B 图形 / 45B 文本
+- 源工程哈希 + 对象清单，无时间戳，可复现
+
+生成文件：`rm_ui.h`、`rm_ui.c`、`rm_ui_port.h`、`README.md`、`CMakeLists.txt`。三模式 × 三后端均通过：
+
+```bash
+gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
+```
+
+## 2027 协议速查
+
+### 机器人 ID
+
+| ID | 兵种 |
+|---|---|
+| 1 | 重装 |
+| 2 | 保留 |
+| 3 / 4 / 5 | 步兵 |
+| 6 | 空中 |
+| 7 | 哨兵 |
+| 8 | 飞镖 |
+| 9 | 雷达 |
+| 10 / 11 | 基地 / 前哨（非机器人兵种） |
+
+蓝方 ID +100。设计器只列机器人兵种；旧 2026 工程自动迁移。
 
 ### 串口帧
 
+```text
+0xA5 | data_length(2) | seq | CRC8 | cmd_id(2)=0x0301 | content_id(2)
+     | sender_id(2) | receiver_id(2) | payload | CRC16(2)
 ```
-0xA5 | data_length(2) | seq | CRC8 | cmd_id(2)=0x0301 | content_id(2) | sender_id(2) | receiver_id(2) | payload | CRC16(2)
-```
-- `receiver_id = 机器人 ID + 0x100`（选手端）。2027 机器人 ID：`1` 重装、`3~5` 步兵、`6` 空中、`7` 哨兵、`8` 飞镖、`9` 雷达；`2` 为保留位，`10/11` 是基地/前哨（不是机器人兵种）。蓝方机器人 ID +100。本工具兵种选择只列这些机器人兵种（不含基地/前哨）。
-- CRC8：多项式 0x31、初值 0xFF（查表）；CRC16：**IBM/ARC 反射** 0xA001、初值 0xFFFF（不是 CCITT！）
-- 波特率 115200（User 串口），8N1
 
-### 0x0301 子内容 ID
+- `receiver_id = 机器人 ID + 0x100`
+- CRC8：多项式 `0x31`、初值 `0xFF`
+- CRC16：**IBM/ARC 反射** `0xA001`、初值 `0xFFFF`（不是 CCITT）
+- 115200、8N1
+
+### 子内容
 
 | ID | 长度 | 内容 |
 |---|---|---|
-| 0x0100 | 2B | 删除图层（操作 1=指定图层 2=全部） |
-| 0x0101/0102/0103/0104 | 15/30/75/105B | 绘制 1/2/5/7 个图形（不足补零） |
+| 0x0100 | 2B | 删除图层（1=指定，2=全部） |
+| 0x0101 / 0102 / 0103 / 0104 | 15 / 30 / 75 / 105B | 绘制 1/2/5/7 个图形 |
 | 0x0110 | 45B | 字符串（15B 配置 + 30B 内容） |
 
-### 图形 15 字节位域
+### 15B 图形
 
+```text
+name[3] | operate(3) | type(3) | layer(4) | color(4) | a(9) | b(9)
+        | width(10) | x(11) | y(11) | c(10) | d(11) | e(11)
 ```
-name[3] | operate(3)|type(3)|layer(4)|color(4)|a(9)|b(9) | width(10)|x(11)|y(11) | c(10)|d(11)|e(11)
-```
-- type：0 直线 1 矩形 2 正圆 3 椭圆 4 圆弧 5 浮点 6 整数 7 字符
-- color：0 main 1 黄 2 绿 3 橙 4 紫 5 粉 6 青 7 黑 8 白
-- 坐标原点**屏幕左下角**，右上角 (1920,1080)，字段 11 位（0~2047）
-- 弧线角度 **0° 在 12 点钟方向，顺时针**，9 位
-- 浮点 = 32 位整数 ÷1000；字符 ≤30 字节 ASCII，字号同时存 a 位段与 width（字号/10）
+
+- type：0 直线、1 矩形、2 正圆、3 椭圆、4 圆弧、5 浮点、6 整数、7 字符
+- color：0 main、1 黄、2 绿、3 橙、4 紫、5 粉、6 青、7 黑、8 白
+- 原点左下，右上 (1920,1080)，11 位
+- 圆弧 0° 在 12 点钟，顺时针
+- 浮点 = 32 位整数 ÷1000
+- 字符 ≤30 字节 ASCII，字号同时存 a 位段和 width（字号/10）
 
 ### 硬约束
 
-单包 ≤7 图 · 整包 ≤127B · 30Hz 上限 · 1000ms 字节预算 3720（雷达/哨兵 5120）· 同层图形名唯一
+- 单包 ≤7 图
+- 整包 ≤127B
+- 30Hz 上限
+- 1000ms 字节预算：普通 3720B，哨兵/雷达 5120B
+- 同层图形名唯一
 
-### 2027 赛季 · 自定义客户端说明
+2027 自定义客户端（Protobuf v3 + MQTT + 图传）没有 UI 绘制消息；客户端界面由战队代码渲染，机器人侧 UI 仍走 0x0301。本工具面向串口 UI 通路。
 
-自定义客户端协议（Protobuf v3 + MQTT `192.168.12.1:3333`，图传 UDP:3334 HEVC 60fps 1080p）**没有 UI 绘制消息**——客户端界面由战队代码自行渲染；机器人侧 UI 仍走裁判系统串口 0x0301。本工具导出物均面向串口 UI 通路。协议原文：[官方通信协议手册](https://bbs.robomaster.com/wiki/20204847/811363)；服务端模拟可用开源项目 [RMMock](https://github.com/stydxm/RMMock)。
+## 工程、存储与隐私
 
-## 预设组件目录（按功能 · 44 个）
+- 工程保存在浏览器 `localStorage`：`rmjitui.projects.v2`
+- 每次写入前保留 `rmjitui.projects.v2.bak`
+- 旧版 `rmjitui.project.v1` 自动迁移
+- 自动保存 400ms 防抖，状态栏显示最近保存时间
+- 最多 60 个工程；重要工程请导出 `.json` 备份
+- 纯前端，不上传工程；公共组件库只在启动时读取同源 `shared/index.json`
+- 导入默认新增工程，不覆盖当前设计
 
-**来源标注（四级）**：
-- `官方`（蓝）= 客户端原生 UI / 协议示例的形态（十字准星、血量条、比赛倒计时、胜利点、消息面板）
-- <code>CR</code>（橙）= 金陵科技学院CR战队 原创（自瞄锁定框、航向罗盘、环形热量表、超级电容、小陀螺指示、速度矢量条）
-- **战队名**（紫）= 复刻自已核实的战队开源工程（见下表，参数取自源码实测值）
-- `通用`（灰）= 社区通用形态。诚实原则：能确证归属的标战队名，未署名的开源实现标仓库路径，不编造。
+## 测试与质量
 
-### 战队同款（复刻源）
-
-| 组件 | 来源战队 / 工程 | 复刻依据 |
-|---|---|---|
-| 漏斗瞄准线 · 超级电容面板 · 操作手状态面板 | **山东理工大学 齐奇战队** 原始设计（[RM论坛 tid=11924](https://bbs.robomaster.com/forum.php?mod=viewthread&tid=11924)）→ **RoboGrinder @ Virginia Tech** 扩展（[Infantry_Client_UI](https://github.com/RoboGrinder-at-Virginia-Tech/Infantry_Client_UI)） | client_ui_task.c 实测坐标 |
-| 拨弹盘角度弧 · 弹速偏差游标 · 俯仰弧形刻度盘 · 系统状态框组 | [starliliko/RM2025-Aerial-Robot](https://github.com/starliliko/RM2025-Aerial-Robot)（仓库未署名战队，RM2025 空中机器人电控） | client_ui_fire_control_system.c / client_ui_kinematics_system.c 实测参数 |
-
-另参考：[吉林大学 TARS_Go 战队 JLUI](https://github.com/RigoLigoRLC/rmuc2024_jlui)（RMUC2024 客户端 UI 库，其「7 图轮转调度 + 字符包交替发送」实践已融入本工具的播放仿真节奏）。
-
-| 分组 | 组件 |
-|---|---|
-| 准星/瞄具 | 官方·十字准星 · 通用·圆弧准星 · CR·自瞄锁定框 · 通用·云台刻度 · CR·航向罗盘 · 齐奇战队×RoboGrinder·漏斗瞄准线 · RM2025空中机器人·俯仰弧形刻度盘 |
-| 发射机构 | 通用·摩擦轮状态灯 · 通用·弹速表 · 通用·剩余弹量 · 通用·射频档位 · 通用·飞镖状态 · RM2025空中机器人·拨弹盘角度弧 · RM2025空中机器人·弹速偏差游标 |
-| 热量管理 | 通用·17mm 枪管热量条 · CR·环形热量表 · 通用·冷却值标签 |
-| 底盘与能量 | 通用·底盘功率条 · 通用·缓冲能量条 · CR·超级电容 · 通用·底盘模式标签 · 齐奇战队×RoboGrinder·超级电容面板 |
-| 血量与增益 | 官方·血量条 · 通用·血量数字 · 通用·等级徽章 · 通用·增益指示灯组 |
-| 指示灯组 | 通用·系统指示灯组 · 通用·自瞄指示灯 · CR·摩擦轮开关灯 · CR·小陀螺指示 |
-| 比赛信息 | 官方·比赛倒计时 · 通用·比赛阶段 · 官方·胜利点 · 通用·金币 · 通用·能量机关倒计时 |
-| 场地交互 | 通用·RFID 交互提示 · 通用·补给区提示 |
-| 信息面板 | 官方·消息面板 · 通用·哨兵状态面板 · 通用·方向箭头 · CR·速度矢量条 · RM2025空中机器人·系统状态框组 · 齐奇战队×RoboGrinder·操作手状态面板 |
-
-每个组件标注了对应裁判系统数据来源（0x0201/0x0202/0x0207/0x0208/0x0204/0x0209/0x020A/0x020D…），组件参数即比赛中的实时变化量。组件库与图层在左栏页签切换。
-
-## 工程结构
-
-```
-index.html            入口（零构建，双击可用）
-css/style.css         设计系统实现（docs/design/DESIGN.md）
-js/protocol.js        协议核心：位域打包 / CRC / 帧生成 / .rmui 兼容
-js/codegen.js         C 代码生成 2.0：混合/静态/动态、多 Frame、文本安全、协议校验
-js/projects.js        多工程存储：工程树数据 / 旧版单工程迁移 / 工程切换
-js/serial.js          串口闭环：Web Serial / 0x0301 解析 / 画布镜像 / 回环自检
-js/model.js           工程状态：撤销栈 / 自动保存 / 多工程 / 校验
-js/view.js            仿真画布：协议忠实渲染 + 编辑交互
-js/presets.js         44 个内置预设组件（按功能分类）
-js/shared.js          共享组件库：索引加载 / 组件文件清洗 / 导入导出
-js/cimport.js          C 代码反向导入：解析 rm_ui.c 的图形/文本/帧/署名
-js/main.js            装配：四树 / 菜单 / 导出 / 播放 / 共享组件
-shared/index.json     公共共享组件索引（GitHub Pages 同源读取）
-shared/README.md      共享组件收录规范与 PR 流程
-tests/run.js           协议 / 动态 / .rmui / C 生成回归测试
-docs/PROJECT_PLAN.md   产品化计划书（阶段/测试/发布）
-docs/RoboMaster-UI-Studio-介绍帖.docx  论坛发布稿（含截图）
-docs/TEST_REPORT.md                    测试报告与已知限制
-assets/client-bg.png  客户端画面背景（可替换）
-docs/design/          设计系统 + 已安装的 AI 设计规范（frontend-design 等 9 项）
-```
-
-## 工程与数据
-
-- 顶部「工程」模式下的 Explorer 树保存多个工程；导入 `.json` / 南航 `.rmui` / C 工程（可多选 `.c/.h`）/ ELF 固件（`.elf/.axf/.out`）**默认新增工程**，当前设计不会被覆盖。
-- 每个工程在树内展开「帧」；图层由顶部「图层」按钮切换。工程切换后自动保存当前工程，帧可新建、F2/双击重命名、删除。
-- 自动保存到 `localStorage`（`rmjitui.projects.v2`，旧版 `rmjitui.project.v1` 首次启动自动迁移），状态栏显示最近保存时间；工程主数据每轮写入前保留 `rmjitui.projects.v2.bak` 上一版备份。
-- 单个工程仍是普通 `.json`：可导出、导入、再导入为新工程；`.rmui` 继续双向兼容。
-- 图层树支持拖拽改层、Ctrl 逐个加减、Shift 连续范围；画布支持 Ctrl/Shift 多选；工程/帧行 F2 改名。
-
-## 工程组件库 / 公共共享库
-
-- 组件库右上「分享组件」：选中图形（或整个当前帧）→ 选择分类（战队预设/准星/指示灯组/信息面板等）→ 填组件名/战队/来源/说明 →「保存到组件库」。保存后立即进入**当前工程**的对应分类，随工程 JSON 保存，不需要 GitHub。
-- 「导入组件」：支持 `.rmuic.json`、C 代码（可多选 `.c/.h`）和 ELF 固件。C/ELF 会解析成图形，打开分类确认框后保存到当前工程组件库；导入端会做类型/坐标/文本/数量清洗。
-- 公共库（可选）：页面启动时读取同源 `shared/index.json`，组件按 `category` 进入对应分类（没有分类则进「共享组件」）。分享组件不再要求提交 GitHub，公开库只用于社区传播。
-- 收录流程（免费、无需后端）：把组件文件放进 `shared/components/`，在 `shared/index.json` 增加 `{id,name,category,team,source,desc,file}` 条目，提交 PR。详细规范见 `shared/README.md`。
-- 当前公共库为空是正常的：它等待第一位作者提交组件。
-- 产品化计划书：[docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md)；测试报告：[docs/TEST_REPORT.md](docs/TEST_REPORT.md)；论坛发布稿：[docs/RoboMaster-UI-Studio-介绍帖.docx](docs/RoboMaster-UI-Studio-介绍帖.docx)。
-
-## 回归测试
+- Node 回归 **31/31**：拆包/文本包、CRC、逐字节流、动态、`.rmui`、兵种、C 导入、ELF/DWARF、录制、时间线、三后端
+- Playwright Chromium E2E：模板 26 图、混合/payload/native C、manifest
+- GCC：三模式 × 三后端 `-Wall -Wextra -Werror` 全部通过
+- 浏览器回归：绘制、多选、图层拖拽、F2、动态播放、C 编辑器、串口自检、虚拟串口、RoboGrinder 34 图/7 状态、ELF 20 图、PNG/SVG、PWA
+- GitHub Actions：push/PR 自动跑 Node + E2E
 
 ```bash
-node tests/run.js
+npm install
+npm test
+npm run test:e2e
 ```
 
-覆盖 8 类型拆包/文本包、整包与逐字节解码、动态信号映射、五种波形说明、状态开关颜色映射、`.rmui` 往返、兵种编号、C 文件齐全、混合分组、`.bin` 帧长、RoboGrinder 风格 `Char_Draw` 与坐标数组状态机、ELF32/64 + DWARF 初始化调用/动态状态提取、串口录制/时间戳捕获、状态时间线、payload/native 后端选择（31/31）。`node tests/run.js` 与 `npm run test:e2e`（Playwright 浏览器冒烟）已接入 GitHub Actions。浏览器侧另做绘制/选择/图层拖拽/F2/工程切换/动态播放/C 编辑器/串口自检/共享组件/RoboGrinder 开源工程导入/3 尺寸布局回归。
+已知边界：
 
-## 部署公共站点（免费）
+- C 导入是静态解析，不执行宏/函数指针/运行时逻辑
+- ELF 只静态提取，不执行固件；stripped/优化后可能只能靠抓包
+- 自动演示/时间线不是执行固件逻辑
+- 真实 Web Serial 硬件长时联调、官方客户端实机 add/update/remove 仍需验证
+- 颜色以客户端实际渲染为准；`Main` 由己方颜色决定
+- 公共组件库当前为空，等待社区提交
 
-仓库：<https://github.com/youyucat/RoboMaster-UI-Studio>
+详见 [docs/TEST_REPORT.md](docs/TEST_REPORT.md)、[docs/ELF_IMPORT.md](docs/ELF_IMPORT.md)、[docs/VIRTUAL_SERIAL.md](docs/VIRTUAL_SERIAL.md)。
 
-本项目是纯静态站点，GitHub Pages 已启用为 **main 分支 / 根目录**：
+## 仓库结构
 
-1. 推送到 `main` 后，GitHub Pages 会自动重新构建并发布。
-2. 如需切换：仓库 **Settings → Pages → Source = Deploy from a branch → main / (root)**。
-3. 站点地址：<https://youyucat.github.io/RoboMaster-UI-Studio/>
-4. 共享库自动从 `https://youyucat.github.io/RoboMaster-UI-Studio/shared/index.json` 读取，和站点同源。
-
-免费额度：公开仓库的 GitHub Pages 与 Actions（静态站点）在 GitHub 免费计划内；不需要服务器或数据库。
-组件公共收录采用 GitHub PR 审核，避免匿名写入破坏内容。
-
-## 本地 exe 端
-
-代码零依赖、无构建步骤，网页端即本地端。后续打包：
-
-```bash
-# Tauri（推荐，体积小性能好）：前端指向本目录，webview 加载 index.html 即可
-# Electron：BrowserWindow 加载 file://index.html
+```text
+index.html              入口（零构建，双击可用）
+css/style.css           设计系统与布局
+js/protocol.js          位域打包 / CRC / 帧生成 / .rmui
+js/codegen.js           C 代码生成 2.1
+js/model.js             工程状态 / 撤销 / 自动保存 / 校验
+js/view.js              仿真画布与编辑交互
+js/presets.js           44 个预设组件
+js/projects.js          多工程存储
+js/cimport.js           C 反向导入
+js/clogic.js            C 状态提取与场景
+js/elf.js               ELF 解析/提取
+js/elfdwarf.js          DWARF 调用点恢复
+js/serial.js            串口/虚拟串口/录制/时间线
+js/main.js              装配、菜单、导出、组件库
+tools/vserial-bridge.js 虚拟串口网桥
+tools/vserial-send.js   .bin 发送器
+tools/vserial_tcp.h     C socket 发送头文件
+tests/run.js            Node 回归
+tests/e2e.mjs           Playwright 冒烟
+docs/                   设计/测试/导入说明
+docs/post/              图文教程与截图
+shared/                 可选公共组件库
 ```
 
-## 设计说明
+## 组件来源
 
-界面设计遵循 `docs/design/DESIGN.md`（概念：协议即设计语言——chrome 状态色直接借用协议九色；
-色板/字体配对有数据库出处；动效遵循 emil-design-eng 参数体系）。发布前按
-design-review 十维度 + taste 质量门截图审查。
+来源分四级：`官方`、`CR`（金陵科技学院 CR 战队原创）、`战队名`（复刻自已核实的公开工程）、`通用`。能确证归属的才标战队；未署名的开源实现标仓库路径；不编造。
 
-## 互操作说明（南航 `.rmui`）
+已核实的开源参考：
 
-`.rmui` 是**格式层**双向兼容。南航生成器的 3 字节 `figure_name` 不是 ASCII 名字：
-静态模式是 `[frame_id, group_id, 组内对象序号]`，动态模式是全帧扁平序号；其 `group` 必须是 C 标识符。
-本工具导出时 `name` 优先使用原始显示名（导入对象）或 3 字节协议名，`group` 使用原分组或 `Ungroup`，因此文件可被南航设计器/生成器读取。
-本工具还会在 `.rmui` 顶层写入可选的 `meta`（`teamName` / `source` / `note`）用于战队署名。南航设计器会忽略这个未知字段；
-本工具重新导入时会读取并在顶栏、组件库与 C 注释中显示。它不影响 `data` / `selected` 的格式兼容性，也不参与任何协议编码。
-但两边的 3 字节寻址不同：南航生成器会按它自己的规则重算，**不要把本工具已部署的协议 key 与南航生成代码混用**。
-另外，像 `Project.rmui` 这种只有 name/group/type、几何全为 null 的模板，本工具会保留原始名/分组并按网格摆放占位对象，需手动定位。
+- [RoboGrinder @ Virginia Tech Infantry_Client_UI](https://github.com/RoboGrinder-at-Virginia-Tech/Infantry_Client_UI) — 步兵 UI，C 导入/坐标状态机验证
+- [starliliko/RM2025-Aerial-Robot](https://github.com/starliliko/RM2025-Aerial-Robot) — 空中机器人 UI（仓库未署名战队）
+- [吉林大学 TARS_Go JLUI](https://github.com/RigoLigoRLC/rmuc2024_jlui) — 7 图轮转/字符包交替实践参考
+- 齐奇战队原始设计（RM 论坛公开帖）与 RoboGrinder 扩展
 
-## 致谢
+## 南航 `.rmui` 互操作
 
-- [南航 RM-UI-Designer / RM_UI_Generator](https://github.com/bismarckkk/RM-UI-Designer)：协议位域模板、CRC 实现与 `.rmui` 格式参考；本工具的 C 代码生成器为独立实现，并修正了其文本包/多 Frame 等已知问题
-- [RoboMaster 官方](https://www.robomaster.com)：裁判系统串口协议附录 / 通信协议手册
-- 各战队公开的开源 UI 实践（实战组件形态的调研来源）
+`.rmui` 是格式层双向兼容。导入保留原始对象名/分组；长名字生成唯一 3 字节协议名；几何为 `null` 的模板按网格摆放占位对象；可选顶层 `meta` 记录战队/来源/备注，南航设计器会忽略。
+
+但两边的 3 字节寻址规则不同，**不要把本工具已部署的协议 key 和南航生成代码混用**。C 代码语义也有差异。
+
+## 致谢与许可
+
+- [南京航空航天大学 RM-UI-Designer / RM_UI_Generator](https://github.com/bismarckkk/RM-UI-Designer)：协议位域、CRC 与 `.rmui` 格式参考；本工具 C 生成器为独立实现，并修正了文本包/多 Frame 等已知问题
+- RoboMaster 官方裁判系统通信协议手册
+- 各战队公开的开源 UI 实践
+- 金陵科技学院 CR 战队原创组件与测试支持
+
+本项目使用 **GPL-3.0**。欢迎提 Issue、PR、分享组件，或点一个免费的小星星：
+
+**<https://github.com/youyucat/RoboMaster-UI-Studio>**

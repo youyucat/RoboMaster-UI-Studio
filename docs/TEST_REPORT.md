@@ -140,9 +140,9 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 ## 4. 未覆盖 / 限制
 
 - **真实 Web Serial 硬件**：本环境无裁判系统串口；已做编码→解码回环与逐字节流测试，未做真实波特率/断线/长时压力测试。
-- **官方客户端实机**：生成 C 已通过 GCC，但未在官方客户端实机联调。
-- **PWA / Tauri**：计划中，尚未实现。
-- **浏览器自动化**：当前使用交互式浏览器回归，未固化成 CI Playwright 脚本。
+- **官方客户端实机**：生成 C 已通过 GCC 三后端，但未在官方客户端实机联调。
+- **PWA / Tauri**：PWA manifest、service worker、离线缓存已接入并验证；Tauri / Electron 桌面打包尚未实现。
+- **浏览器自动化**：Playwright Chromium E2E 已固化到 `tests/e2e.mjs` 并接入 GitHub Actions；交互式浏览器回归仍用于视觉/长流程检查。
 - **共享公共库**：当前 `shared/index.json` 为空，索引/文件加载与清洗已用临时 fixture 验证。
 
 ## 5. 数据安全
@@ -156,7 +156,7 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 
 1. 在真实 RoboMaster 串口与官方客户端各做一次一屏 add/update/remove。
 2. 用 1920×1080 再走一遍视觉审查。
-3. 把交互式回归固化为 Playwright CI。
+3. 保持 `node tests/run.js` 与 `npm run test:e2e` 在每次发布前通过。
 4. 共享组件库加入首条真实组件并验证 Pages 索引。
 
 
