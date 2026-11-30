@@ -3,7 +3,7 @@
 **RoboMaster 裁判系统 0x0301 UI 设计器 + 客户端仿真器。**  
 在浏览器里画出客户端 UI，按真实协议校验、播放、导出 C；也把别人的 C 工程 / ELF 固件导进来，按真实 0x0301 帧跑起来。
 
-[在线使用](https://youyucat.github.io/RoboMaster-UI-Studio/) · [详细图文教程](docs/post/RoboMaster-UI-Studio-%E4%BB%8B%E7%BB%8D%E5%B8%96.md) · [论坛帖子 DOCX](docs/RoboMaster-UI-Studio-%E4%BB%8B%E7%BB%8D%E5%B8%96.docx) · [测试报告](docs/TEST_REPORT.md)
+[在线使用](https://youyucat.github.io/RoboMaster-UI-Studio/) · [详细图文教程](docs/post/RoboMaster-UI-Studio-%E4%BB%8B%E7%BB%8D%E5%B8%96.md) · [论坛帖子 DOCX](docs/post/RoboMaster-UI-Studio-%E4%BB%8B%E7%BB%8D%E5%B8%96.docx) · [测试报告](docs/TEST_REPORT.md)
 
 > 这是免费开源的社区工具。如果它帮你少调了一晚上串口，欢迎去 [GitHub 仓库](https://github.com/youyucat/RoboMaster-UI-Studio) 点一个免费的小星星。
 
@@ -258,7 +258,7 @@ node tools/vserial-bridge.js
 
 **协议自检**用当前帧 + 固定样例，整包和逐字节喂同一解码器，核对 CRC、包数、图形数、文本。
 
-## C 代码生成 2.1
+## C 代码生成（v0.0.1）
 
 ### 三种模式
 
@@ -409,7 +409,7 @@ npm run test:e2e
 index.html              入口（零构建，双击可用）
 css/style.css           设计系统与布局
 js/protocol.js          位域打包 / CRC / 帧生成 / .rmui
-js/codegen.js           C 代码生成 2.1
+js/codegen.js           C 代码生成（v0.0.1）
 js/model.js             工程状态 / 撤销 / 自动保存 / 校验
 js/view.js              仿真画布与编辑交互
 js/presets.js           44 个预设组件

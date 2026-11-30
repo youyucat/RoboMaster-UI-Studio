@@ -1,6 +1,6 @@
 {
   "name": "rm-jit-ui-studio",
-  "version": "2.1.0",
+  "version": "0.0.1",
   "private": true,
   "description": "RoboMaster UI-Studio static app and regression tests",
   "scripts": {

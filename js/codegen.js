@@ -432,7 +432,7 @@ function emitFrame(frames, mode) {
   return out;
 }
 
-const RM_UI_GENERATOR_VERSION = '2.1.0';
+const RM_UI_GENERATOR_VERSION = '0.0.1';
 function projectHash(project) {
   const text = JSON.stringify(project);
   let h = 2166136261;

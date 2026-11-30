@@ -1,5 +1,5 @@
 /* RM-JIT-UI PWA service worker: navigation network-first, static cache-first */
-const CACHE = 'rmui-v20261130dq';
+const CACHE = 'rmui-v20261130dv';
 const CORE = ['./', './index.html', './manifest.webmanifest', './assets/icon-192.png', './assets/icon-512.png'];
 
 self.addEventListener('install', event => {
