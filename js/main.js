@@ -381,13 +381,14 @@ function renderProjects() {
         openCProjectEditor();
       },
     }));
-    if (project && project.cLogic && project.cLogic.fields && project.cLogic.fields.length) {
+    {
+      const states = (project && project.cLogic && project.cLogic.fields) || [];
       box.appendChild(makeTreeRow(1, {
         kind: 'folder',
         icon: TREE_ICONS.comp,
         label: 'C 状态',
-        badge: project.cLogic.fields.length + '项',
-        title: '选择导入 C 代码里的实际模式（自瞄/摩擦轮/拨弹盘/档位）',
+        badge: states.length ? states.length + '项' : '手动',
+        title: '选择导入 C 代码/ELF 里的实际模式，或手动补状态',
         onClick: () => {
           if (rec.id !== activeId && !Model.openProject(rec.id)) return;
           openProjects.add(rec.id);
@@ -974,6 +975,84 @@ function applyScenario(sc) {
   renderCLogicBody();
   toast(`已应用场景「${sc.name}」${n ? ` · ${n} 项` : ''}`, 'info');
 }
+function renderManualControls() {
+  const figSel = $('#manualFigure');
+  const colorSel = $('#manualColor');
+  if (!figSel || !colorSel) return;
+  const prevFig = figSel.value;
+  const figs = Model.curFigs();
+  figSel.innerHTML = '';
+  for (const f of figs) {
+    const op = document.createElement('option');
+    op.value = f.name;
+    const label = (RMU.FIG_LABELS && RMU.FIG_LABELS[f.type]) || f.type;
+    op.textContent = `${f.name} · ${label}${f.type === 'text' ? ' · ' + String(f.text || '').slice(0, 8) : ''}`;
+    figSel.appendChild(op);
+  }
+  if (prevFig && figs.some(f => f.name === prevFig)) figSel.value = prevFig;
+  figSel.disabled = !figs.length;
+  const prevColor = colorSel.value;
+  colorSel.innerHTML = '<option value="">不变</option>';
+  for (const c of RMU.COLORS) {
+    const op = document.createElement('option');
+    op.value = c.key;
+    op.textContent = c.label || c.key;
+    colorSel.appendChild(op);
+  }
+  if (prevColor && [...colorSel.options].some(o => o.value === prevColor)) colorSel.value = prevColor;
+}
+function addManualState() {
+  const figSel = $('#manualFigure');
+  const name = figSel && figSel.value;
+  const fig = Model.curFigs().find(f => f.name === name);
+  if (!fig) { toast('先选择一个目标图形', 'info'); return; }
+  const text = ($('#manualText') && $('#manualText').value.trim()) || '';
+  const color = ($('#manualColor') && $('#manualColor').value) || '';
+  if (!text && !color) { toast('至少填写状态文本或颜色', 'info'); return; }
+  const fields = (Model.s.project.cLogic && Model.s.project.cLogic.fields) || [];
+  const auto = fields.find(f => f.target === name && !String(f.key || '').startsWith('manual_'));
+  if (auto) { toast(`「${name}」已有自动状态字段「${auto.label}」，请直接使用`, 'info'); return; }
+  const key = 'manual_' + name.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 14);
+  let field = fields.find(f => f.key === key);
+  const label = ($('#manualLabel') && $('#manualLabel').value.trim()) || (field && field.label) || (fig.label || fig.name);
+  if (field && field.options.some(o => (o.text || '') === text && (o.color || '') === color)) {
+    toast('这个状态已经存在', 'info'); return;
+  }
+  Model.pushHistory();
+  if (!Model.s.project.cLogic) Model.s.project.cLogic = { fields: [] };
+  if (!field) {
+    field = { key, label: label.slice(0, 20), target: name, options: [] };
+    Model.s.project.cLogic.fields.push(field);
+  }
+  const idx = field.options.length;
+  field.options.push({ value: idx, text: text || undefined, color: color || undefined });
+  const dyn = RMU.Dynamic.ensure(Model.s.project);
+  const id = 'cimp_' + key.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 18);
+  const steps = field.options.map((_, i) => i);
+  let sig = dyn.signals.find(s => s.id === id);
+  if (!sig) {
+    sig = { id, name: 'C ' + field.label, min: 0, max: steps.length - 1, period: 4, wave: 'step', phase: 0, steps, unit: '' };
+    dyn.signals.push(sig);
+  } else {
+    sig.name = 'C ' + field.label;
+    sig.max = Math.max(0, steps.length - 1);
+    sig.steps = steps;
+  }
+  const textMap = {}, colorMap = {};
+  field.options.forEach((o, i) => {
+    if (o.text) textMap[i] = o.text;
+    if (o.color) colorMap[i] = o.color;
+  });
+  fig.dyn = { enabled: true, signal: id, effect: 'state', min: 0, max: steps.length - 1, decimals: 0, textMap, colorMap };
+  dyn.overrides[id] = idx;
+  if (fig.type === 'text' && text) fig.text = text;
+  if (color) fig.color = color;
+  if ($('#manualText')) $('#manualText').value = '';
+  Model.scheduleSave();
+  Model.emit({ meta: true, changed: true });
+  renderCLogicBody();
+  toast(`已添加「${field.label}」→ ${text || color}`, 'info');
+}
 function renderCLogicBody() {
   const box = $('#cLogicBody');
   if (!box) return;
@@ -1007,14 +1086,14 @@ function renderCLogicBody() {
     box.appendChild(row);
   }
   renderScenarioList();
+  renderManualControls();
 }
 function openCLogicModal() {
-  const fields = (Model.s.project.cLogic && Model.s.project.cLogic.fields) || [];
-  if (!fields.length) { toast('当前工程没有可用的 C 状态映射', 'info'); return; }
   renderCLogicBody();
   openModal('#modalCLogic');
 }
 $('#scenarioSave')?.addEventListener('click', saveScenario);
+$('#manualAdd')?.addEventListener('click', addManualState);
 $('#scenarioName')?.addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); saveScenario(); }
 });

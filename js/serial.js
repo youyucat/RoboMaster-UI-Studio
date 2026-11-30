@@ -154,6 +154,23 @@ class SerialDecoder {
   }
 }
 
+function bytesToB64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return typeof btoa === 'function' ? btoa(s) : Buffer.from(bytes).toString('base64');
+}
+function b64ToBytes(text) {
+  if (typeof atob === 'function') {
+    const s = atob(text);
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+  return new Uint8Array(Buffer.from(text, 'base64'));
+}
+
 class SerialSession {
   constructor(opts) {
     opts = opts || {};
@@ -163,7 +180,9 @@ class SerialSession {
     this.onRecord = opts.onRecord || (() => {});
     this.recording = false;
     this.recordChunks = [];
+    this.recordEvents = [];
     this.recordCount = 0;
+    this.recordStartedAt = 0;
     this.port = null;
     this.reader = null;
     this.writer = null;
@@ -351,10 +370,30 @@ class SerialSession {
     if (this.recording) return;
     this.recording = true;
     this.recordChunks = [];
+    this.recordEvents = [];
     this.recordCount = 0;
-    this.onLog('info', '开始录制 0x0301 串口数据');
-    this.onRecord(0);
+    this.recordStartedAt = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    /* 录制开始时如果已经在镜像，把当前整屏作为 t=0 的快照，回放才能独立还原 */
+    if (this.mirroring && this.mirror.size) {
+      const frames = RMU.frameToSerialFrames([...this.mirror.values()], this._robotId(), 0);
+      for (const frame of frames) {
+        const copy = new Uint8Array(frame);
+        this.recordChunks.push(copy);
+        this.recordEvents.push({ t: 0, b64: bytesToB64(copy) });
+        this.recordCount += copy.length;
+      }
+    }
+    this.onLog('info', `开始录制 0x0301 串口数据${this.recordCount ? ` · 初始快照 ${this.recordCount}B` : ''}`);
+    this.onRecord(this.recordCount);
     this._emitState();
+  }
+  captureJson() {
+    const last = this.recordEvents.length ? this.recordEvents[this.recordEvents.length - 1].t : 0;
+    return {
+      version: 1, kind: 'rmui-capture', createdAt: new Date().toISOString(),
+      duration: last, bytes: this.recordCount,
+      events: this.recordEvents.map(e => ({ t: e.t, b64: e.b64 })),
+    };
   }
   recordData() {
     const out = new Uint8Array(this.recordCount);
@@ -373,7 +412,10 @@ class SerialSession {
   feed(chunk) {
     if (!chunk || !chunk.length) return;
     if (this.recording) {
-      this.recordChunks.push(new Uint8Array(chunk));
+      const copy = new Uint8Array(chunk);
+      this.recordChunks.push(copy);
+      const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      this.recordEvents.push({ t: Math.max(0, Math.round(now - this.recordStartedAt)), b64: bytesToB64(copy) });
       this.recordCount += chunk.length;
       this.onRecord(this.recordCount);
     }
@@ -470,6 +512,7 @@ function initSerialUI() {
   const miniAuto = $('#serialMiniAuto');
   const recordBtn = $('#serialRecord');
   const recordSave = $('#serialRecordSave');
+  const recordJson = $('#serialRecordJson');
   const recordState = $('#serialRecordState');
   const modeSel = $('#serialMode');
   const webFields = $('#serialWebFields');
@@ -667,6 +710,30 @@ function initSerialUI() {
       elfSim.rows.push({ field, get index() { return current; }, apply });
     }
   }
+  async function replayCapture(obj, label) {
+    if (!obj || obj.kind !== 'rmui-capture' || !Array.isArray(obj.events) || !obj.events.length) {
+      throw new Error('不是本工具的带时间戳串口录制');
+    }
+    clearMiniStates();
+    if (session.mirroring) session.stopMirror();
+    session.startMirror(true);
+    const token = ++replayToken;
+    minimize();
+    appendLog('info', `按时间轴回放 · ${label} · ${obj.events.length} 段 / ${obj.duration || 0}ms`);
+    let last = 0;
+    for (const ev of obj.events) {
+      if (token !== replayToken || !session.mirroring) break;
+      const wait = Math.max(0, Number(ev.t || 0) - last);
+      if (wait) await new Promise(r => setTimeout(r, wait));
+      last = Number(ev.t || 0);
+      if (token !== replayToken || !session.mirroring) break;
+      session.feed(b64ToBytes(ev.b64));
+    }
+    if (token === replayToken) {
+      appendLog('info', `时间轴回放完成 · 画布 ${session.mirror.size} 图`);
+      renderState();
+    }
+  }
   async function replayBytes(bytes, label) {
     if (!bytes || !bytes.length) throw new Error('没有可回放的字节');
     clearMiniStates();
@@ -746,6 +813,7 @@ function initSerialUI() {
       recordBtn.textContent = session.recording ? '停止录制' : '开始录制';
     }
     if (recordSave) recordSave.hidden = session.recording || !session.recordCount;
+    if (recordJson) recordJson.hidden = session.recording || !session.recordEvents.length;
     if (recordState && session.recording) recordState.textContent = `录制中 ${session.recordCount}B`;
     applyMode();
   }
@@ -934,6 +1002,21 @@ function initSerialUI() {
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     appendLog('info', `下载录制：${bytes.length}B`);
   });
+  bind('serialRecordJson', () => {
+    const obj = session.captureJson();
+    if (!obj.events.length) return;
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
+    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `ui-capture-${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    appendLog('info', `下载时间轴：${obj.events.length} 段 / ${obj.duration}ms`);
+  });
   bind('serialSelfTest', runSelfTest);
   bind('serialLoopCurrent', async () => {
     try {
@@ -951,6 +1034,11 @@ function initSerialUI() {
     e.target.value = '';
     if (!file) return;
     try {
+      if (/\.json$/i.test(file.name)) {
+        const obj = JSON.parse(await file.text());
+        await replayCapture(obj, file.name);
+        return;
+      }
       let bytes;
       if (/\.(txt|hex)$/i.test(file.name)) {
         bytes = parseHexText(await file.text());

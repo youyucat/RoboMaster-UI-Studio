@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130dh">
+<link rel="stylesheet" href="css/style.css?v=20261130dk">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -331,7 +331,8 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
           <div class="serial-progress" id="serialRx"></div>
           <div class="serial-record">
             <button class="btn btn-sm" id="serialRecord" disabled>开始录制</button>
-            <button class="btn btn-sm" id="serialRecordSave" hidden>下载录制</button>
+            <button class="btn btn-sm" id="serialRecordSave" hidden>下载 .bin</button>
+            <button class="btn btn-sm" id="serialRecordJson" hidden>下载时间轴</button>
             <span class="serial-progress" id="serialRecordState"></span>
           </div>
           <p class="serial-hint">监视时会清空画布运行时层，停止后恢复设计。</p>
@@ -347,7 +348,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
           <button class="btn btn-sm" id="serialReplayBin">回放 .bin</button>
           <button class="btn btn-sm" id="serialReplayElf">回放 ELF</button>
           <button class="btn btn-sm" id="serialHexToggle">粘贴 Hex</button>
-          <input type="file" id="serialBinFile" accept=".bin,.txt,.hex" hidden>
+          <input type="file" id="serialBinFile" accept=".bin,.json,.txt,.hex" hidden>
           <input type="file" id="serialElfFile" accept=".elf,.axf,.out" hidden>
         </div>
       </div>
@@ -479,6 +480,16 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
         </div>
         <div id="scenarioList" class="scenario-list"></div>
       </div>
+      <div class="manual-state">
+        <div class="scenario-head"><span>手动补状态</span><span>DWARF 缺失时使用</span></div>
+        <div class="manual-grid">
+          <select class="select" id="manualFigure" aria-label="目标图形"></select>
+          <input class="scenario-input" id="manualLabel" maxlength="20" placeholder="字段名，如 摩擦轮">
+          <input class="scenario-input" id="manualText" maxlength="30" placeholder="状态文本，如 ON [RMB]">
+          <select class="select" id="manualColor" aria-label="状态颜色"></select>
+          <button class="btn btn-sm" id="manualAdd">添加状态</button>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -533,19 +544,19 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130dh"></script>
-<script src="js/dynamic.js?v=20261130dh"></script>
-<script src="js/codegen.js?v=20261130dh"></script>
-<script src="js/projects.js?v=20261130dh"></script>
-<script src="js/model.js?v=20261130dh"></script>
-<script src="js/view.js?v=20261130dh"></script>
-<script src="js/presets.js?v=20261130dh"></script>
-<script src="js/shared.js?v=20261130dh"></script>
-<script src="js/clogic.js?v=20261130dh"></script>
-<script src="js/cimport.js?v=20261130dh"></script>
-<script src="js/main.js?v=20261130dh"></script>
-<script src="js/serial.js?v=20261130dh"></script>
-<script src="js/elf.js?v=20261130dh"></script>
-<script src="js/elfdwarf.js?v=20261130dh"></script>
+<script src="js/protocol.js?v=20261130dk"></script>
+<script src="js/dynamic.js?v=20261130dk"></script>
+<script src="js/codegen.js?v=20261130dk"></script>
+<script src="js/projects.js?v=20261130dk"></script>
+<script src="js/model.js?v=20261130dk"></script>
+<script src="js/view.js?v=20261130dk"></script>
+<script src="js/presets.js?v=20261130dk"></script>
+<script src="js/shared.js?v=20261130dk"></script>
+<script src="js/clogic.js?v=20261130dk"></script>
+<script src="js/cimport.js?v=20261130dk"></script>
+<script src="js/main.js?v=20261130dk"></script>
+<script src="js/serial.js?v=20261130dk"></script>
+<script src="js/elf.js?v=20261130dk"></script>
+<script src="js/elfdwarf.js?v=20261130dk"></script>
 </body>
 </html>

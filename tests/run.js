@@ -594,6 +594,20 @@ test('serial: 录制 0x0301 原始字节', () => {
   assert.strictEqual(session.recording, false);
 });
 
+test('serial: 时间戳捕获 JSON', () => {
+  const session = new window.SerialSession({});
+  session.startRecord();
+  session.feed(Uint8Array.of(0xA5, 1, 2));
+  session.feed(Uint8Array.of(3, 4));
+  const cap = session.captureJson();
+  assert.strictEqual(cap.kind, 'rmui-capture');
+  assert.strictEqual(cap.events.length, 2);
+  assert.strictEqual(cap.bytes, 5);
+  assert.ok(cap.duration >= 0);
+  assert.ok(cap.events.every(e => typeof e.b64 === 'string' && e.b64.length > 0));
+  session.stopRecord();
+});
+
 test('shared: 组件分类写入/读取与非法分类回退', () => {
   assert.ok(RMU.COMPONENT_CATEGORIES.includes('指示灯组'));
   assert.ok(RMU.COMPONENT_CATEGORIES.includes('战队预设'));
