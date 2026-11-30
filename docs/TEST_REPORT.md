@@ -51,6 +51,8 @@ node tests/run.js
 | 指定初始化与原始 0x0301 字节数组解析 | PASS |
 | `.bin` 帧长与串口帧一致 | PASS |
 | 串口原始字节录制/导出 | PASS：2 段 5B 拼接、停止后数据保持 |
+| C 状态场景预设 | PASS：保存「摩擦轮开 + BURST」，切回 OFF/NORMAL 后一键应用恢复 ON/BURST |
+| 场景刷新持久化 | PASS：刷新后场景与当前覆盖值仍在，sd1 绿色 ON [RMB]、sd4 黄色 BURST |
 
 ## 2. C 代码编译
 
@@ -120,6 +122,7 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | 公开站 HTTPS → ws://127.0.0.1 | PASS：Chrome/Edge 内核允许 localhost WebSocket |
 | 组件导出/导入/共享索引 fixture | PASS（fixture 已清理） |
 | 工程树 C 代码 / 动态逻辑节点 | PASS |
+| PNG 导出 | PASS：1920×1080、透明底、20 图、约 66KB |
 | 1280×560 布局 | PASS，操作栏与弹窗无横向溢出 |
 | 控制台未捕获异常 | 0（测试路径） |
 

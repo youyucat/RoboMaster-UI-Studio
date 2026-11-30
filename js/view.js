@@ -726,7 +726,7 @@ const View = {
         break;
       }
       case 'ellipse': {
-        const [cx, cy] = this.toScreen(f.x, f.y);
+        const [cx, cy] = toScreen(f.x, f.y);
         ctx.beginPath();
         ctx.ellipse(cx, cy, Math.max(0.5, f.rx * k), Math.max(0.5, f.ry * k), 0, 0, TAU);
         ctx.stroke();

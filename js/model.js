@@ -111,6 +111,23 @@ const Model = {
         at: Number(c.at) || Date.now(),
       };
     }).filter(Boolean);
+    if (!Array.isArray(p.scenarios)) p.scenarios = [];
+    p.scenarios = p.scenarios.slice(0, 30).map((sc, i) => {
+      if (!sc || typeof sc !== 'object') return null;
+      const values = {};
+      if (sc.values && typeof sc.values === 'object') {
+        for (const k of Object.keys(sc.values).slice(0, 40)) {
+          const v = Number(sc.values[k]);
+          if (Number.isFinite(v) && v >= 0 && v < 32) values[String(k).slice(0, 40)] = v | 0;
+        }
+      }
+      return {
+        id: String(sc.id || ('sc_' + i)).slice(0, 40),
+        name: String(sc.name || '场景').trim().slice(0, 30) || '场景',
+        values,
+        at: Number(sc.at) || Date.now(),
+      };
+    }).filter(Boolean);
     delete p.team; /* 旧工程的红蓝方字段已废弃 */
     if (p.robotSeason !== 2027) {
       /* 2026 → 2027: 英雄/工程合并为重装; 飞镖/雷达编号前移 */

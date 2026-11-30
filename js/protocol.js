@@ -601,6 +601,7 @@ RMU.emptyProject = function() {
     robotId: 1,
     robotSeason: 2027,
     components: [], /* 工程内组件库: 分享/导入的组件随工程保存 */
+    scenarios: [], /* C 状态场景预设 */
     bg: { enabled: true, opacity: 0.45, custom: null }, /* 客户端画面背景 */
     meta: { teamName: '', source: '', note: '' }, /* 战队/来源署名, 写入 json/rmui/C 注释 */
   };

@@ -875,6 +875,105 @@ function cLogicOptionLabel(o) {
   const c = RMU.COLORS.find(x => x.key === o.color);
   return c ? c.label : '状态';
 }
+function cLogicCurrentIndex(field) {
+  const sig = cLogicSignalId(field);
+  const ov = (Model.s.project.dynamic && Model.s.project.dynamic.overrides || {})[sig];
+  if (typeof ov === 'number' && ov >= 0 && ov < field.options.length) return ov;
+  const fig = Model.curFigs().find(f => f.name === field.target);
+  if (fig) {
+    const i = field.options.findIndex(o => (!o.text || o.text === fig.text) && (!o.color || o.color === fig.color));
+    if (i >= 0) return i;
+  }
+  return 0;
+}
+function applyCLogicOption(field, idx, persist) {
+  const dyn = RMU.Dynamic.ensure(Model.s.project);
+  const sig = cLogicSignalId(field);
+  const ovs = Object.assign({}, dyn.overrides || {});
+  if (idx == null) delete ovs[sig];
+  else ovs[sig] = idx;
+  dyn.overrides = ovs;
+  if (idx != null) {
+    const fig = Model.curFigs().find(f => f.name === field.target);
+    const o = field.options[idx];
+    if (fig && o) {
+      if (fig.type === 'text' && o.text) fig.text = o.text;
+      if (o.color) fig.color = o.color;
+      if (o.geom) Object.assign(fig, o.geom);
+    }
+  }
+  if (persist !== false) {
+    Model.scheduleSave();
+    Model.emit({ meta: true, changed: true });
+  }
+}
+function scenarioStore() {
+  const p = Model.s.project;
+  if (!Array.isArray(p.scenarios)) p.scenarios = [];
+  return p.scenarios;
+}
+function renderScenarioList() {
+  const box = $('#scenarioList');
+  if (!box) return;
+  box.innerHTML = '';
+  const list = scenarioStore();
+  const count = $('#scenarioCount');
+  if (count) count.textContent = list.length ? `${list.length} 个` : '';
+  for (const sc of list) {
+    const row = el('div', 'scenario-row');
+    row.appendChild(el('span', 'name', sc.name || '场景'));
+    const use = el('button', 'btn btn-sm', '应用');
+    use.type = 'button';
+    use.addEventListener('click', () => applyScenario(sc));
+    const del = el('button', 'btn btn-sm', '删除');
+    del.type = 'button';
+    del.addEventListener('click', () => {
+      const list2 = scenarioStore();
+      Model.pushHistory();
+      Model.s.project.scenarios = list2.filter(x => x.id !== sc.id);
+      Model.scheduleSave();
+      Model.emit({ meta: true, changed: true });
+      renderScenarioList();
+      toast(`已删除场景「${sc.name}」`, 'info');
+    });
+    row.appendChild(use);
+    row.appendChild(del);
+    box.appendChild(row);
+  }
+}
+function saveScenario() {
+  const fields = (Model.s.project.cLogic && Model.s.project.cLogic.fields) || [];
+  if (!fields.length) { toast('当前工程没有可保存的 C 状态', 'info'); return; }
+  const input = $('#scenarioName');
+  const list = scenarioStore();
+  const name = (input && input.value.trim()) || `场景 ${list.length + 1}`;
+  const values = {};
+  fields.forEach(f => { values[f.key] = cLogicCurrentIndex(f); });
+  Model.pushHistory();
+  list.push({ id: 'sc_' + Date.now().toString(36), name: name.slice(0, 30), values, at: Date.now() });
+  Model.s.project.scenarios = list;
+  if (input) input.value = '';
+  Model.scheduleSave();
+  Model.emit({ meta: true, changed: true });
+  renderScenarioList();
+  toast(`已保存场景「${name}」`, 'info');
+}
+function applyScenario(sc) {
+  const fields = (Model.s.project.cLogic && Model.s.project.cLogic.fields) || [];
+  if (!fields.length) return;
+  Model.pushHistory();
+  let n = 0;
+  for (const f of fields) {
+    const idx = Number(sc.values && sc.values[f.key]);
+    if (!Number.isFinite(idx) || idx < 0 || idx >= f.options.length) continue;
+    applyCLogicOption(f, idx, false);
+    n++;
+  }
+  Model.scheduleSave();
+  Model.emit({ meta: true, changed: true });
+  renderCLogicBody();
+  toast(`已应用场景「${sc.name}」${n ? ` · ${n} 项` : ''}`, 'info');
+}
 function renderCLogicBody() {
   const box = $('#cLogicBody');
   if (!box) return;
@@ -901,25 +1000,13 @@ function renderCLogicBody() {
     sel.value = typeof ov === 'number' && ov >= 0 && ov < field.options.length ? String(ov) : 'auto';
     sel.addEventListener('change', () => {
       Model.pushHistory();
-      const dyn = RMU.Dynamic.ensure(Model.s.project);
-      const ovs = Object.assign({}, dyn.overrides || {});
-      if (sel.value === 'auto') delete ovs[sig];
-      else ovs[sig] = Number(sel.value);
-      dyn.overrides = ovs;
-      const fig = Model.curFigs().find(f => f.name === field.target);
-      if (fig && sel.value !== 'auto') {
-        const o = field.options[Number(sel.value)];
-        if (fig.type === 'text' && o.text) fig.text = o.text;
-        if (o.color) fig.color = o.color;
-        if (o.geom) Object.assign(fig, o.geom);
-      }
-      Model.scheduleSave();
-      Model.emit({ meta: true, changed: true });
+      applyCLogicOption(field, sel.value === 'auto' ? null : Number(sel.value));
       toast(sel.value === 'auto' ? `「${field.label}」恢复自动` : `「${field.label}」→ ${sel.selectedOptions[0].textContent}`, 'info');
     });
     row.appendChild(sel);
     box.appendChild(row);
   }
+  renderScenarioList();
 }
 function openCLogicModal() {
   const fields = (Model.s.project.cLogic && Model.s.project.cLogic.fields) || [];
@@ -927,6 +1014,10 @@ function openCLogicModal() {
   renderCLogicBody();
   openModal('#modalCLogic');
 }
+$('#scenarioSave')?.addEventListener('click', saveScenario);
+$('#scenarioName')?.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); saveScenario(); }
+});
 $('#cLogicAutoAll')?.addEventListener('click', () => {
   Model.pushHistory();
   RMU.Dynamic.ensure(Model.s.project);
@@ -2171,6 +2262,26 @@ $('#btnExportBin').addEventListener('click', () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   toast(`已导出 ${bin.length} 字节串口帧序列`, 'info');
+});
+$('#btnExportPng').addEventListener('click', () => {
+  hideExportMenu();
+  const figs = Model.curFigs().slice().sort((a, b) => (Number(a.layer) || 0) - (Number(b.layer) || 0));
+  const canvas = document.createElement('canvas');
+  canvas.width = RMU.LIMITS.screenW;
+  canvas.height = RMU.LIMITS.screenH;
+  const ctx = canvas.getContext('2d');
+  const toScreen = (x, y) => [x, RMU.LIMITS.screenH - y];
+  for (const f of figs) View.drawShape(ctx, f, toScreen, 1, View.colorOf(f));
+  const name = `rm_ui_${String(Model.cur() || 'frame').replace(/[\/:*?"<>|]+/g, '_')}_${Date.now()}.png`;
+  canvas.toBlob(blob => {
+    if (!blob) { toast('PNG 导出失败', 'error'); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast(`已导出 PNG：${figs.length} 图 · 1920×1080`, 'info');
+  }, 'image/png');
 });
 $('#btnExportRmui').addEventListener('click', () => {
   hideExportMenu();

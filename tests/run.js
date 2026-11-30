@@ -200,6 +200,7 @@ test('model: 不区分红蓝方, 仅保留兵种编号', () => {
   assert.ok(RMU.ROBOT_IDS.some(r => r.label === '重装'), '缺少 2027 重装兵种');
   assert.ok(RMU.ROBOT_IDS.every(r => !/红方|蓝方|英雄|工程/.test(r.label)));
   assert.strictEqual(p.robotSeason, 2027);
+  assert.ok(Array.isArray(p.scenarios));
   assert.strictEqual(RMU.MAIN_RGB, '#FF4546');
   assert.strictEqual(RMU.bytesPerSecFor(1), 3720);
   assert.strictEqual(RMU.bytesPerSecFor(3), 3720);
