@@ -160,6 +160,10 @@ class SerialSession {
     this.onLog = opts.onLog || (() => {});
     this.onState = opts.onState || (() => {});
     this.onMirror = opts.onMirror || (() => {});
+    this.onRecord = opts.onRecord || (() => {});
+    this.recording = false;
+    this.recordChunks = [];
+    this.recordCount = 0;
     this.port = null;
     this.reader = null;
     this.writer = null;
@@ -189,6 +193,7 @@ class SerialSession {
   _emitState(extra) {
     this.onState(Object.assign({
       connected: this.connected, busy: this.busy, mirroring: this.mirroring, baud: this.baud,
+      recording: this.recording, recordCount: this.recordCount,
     }, extra || {}));
   }
   async connect(opts) {
@@ -242,8 +247,8 @@ class SerialSession {
       });
       ws.onmessage = ev => {
         const data = ev.data;
-        if (data instanceof ArrayBuffer) this.decoder.feed(new Uint8Array(data));
-        else if (ArrayBuffer.isView(data)) this.decoder.feed(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+        if (data instanceof ArrayBuffer) this.feed(new Uint8Array(data));
+        else if (ArrayBuffer.isView(data)) this.feed(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
       };
       ws.onclose = () => {
         if (!this.connected || this.mode !== 'virtual' || this.ws !== ws) return;
@@ -282,7 +287,7 @@ class SerialSession {
       while (this.reading && this.reader) {
         const { value, done } = await this.reader.read();
         if (done) break;
-        if (value && value.length) this.decoder.feed(value);
+        if (value && value.length) this.feed(value);
       }
     } catch (e) {
       if (this.reading) this.onLog('error', '串口读取失败: ' + (e && e.message || e));
@@ -299,6 +304,7 @@ class SerialSession {
   async disconnect() {
     this.txAbort = true;
     this.reading = false;
+    if (this.recording) this.stopRecord();
     this.stopMirror();
     const ws = this.ws;
     this.ws = null;
@@ -341,7 +347,38 @@ class SerialSession {
     this._emitState();
     this.onMirror(0);
   }
-  feed(chunk) { this.decoder.feed(chunk); }
+  startRecord() {
+    if (this.recording) return;
+    this.recording = true;
+    this.recordChunks = [];
+    this.recordCount = 0;
+    this.onLog('info', '开始录制 0x0301 串口数据');
+    this.onRecord(0);
+    this._emitState();
+  }
+  recordData() {
+    const out = new Uint8Array(this.recordCount);
+    let off = 0;
+    for (const c of this.recordChunks) { out.set(c, off); off += c.length; }
+    return out;
+  }
+  stopRecord() {
+    if (!this.recording && !this.recordChunks.length) return new Uint8Array(0);
+    this.recording = false;
+    this.onLog('info', `录制结束：${this.recordCount}B`);
+    this.onRecord(this.recordCount);
+    this._emitState();
+    return this.recordData();
+  }
+  feed(chunk) {
+    if (!chunk || !chunk.length) return;
+    if (this.recording) {
+      this.recordChunks.push(new Uint8Array(chunk));
+      this.recordCount += chunk.length;
+      this.onRecord(this.recordCount);
+    }
+    this.decoder.feed(chunk);
+  }
   _onPacket(p, raw) {
     const robotId = this._robotId();
     const clientId = (robotId + 0x100) & 0xffff;
@@ -430,6 +467,10 @@ function initSerialUI() {
   const logBox = $('#serialLog');
   const mini = $('#serialMini');
   const miniStates = $('#serialMiniStates');
+  const miniAuto = $('#serialMiniAuto');
+  const recordBtn = $('#serialRecord');
+  const recordSave = $('#serialRecordSave');
+  const recordState = $('#serialRecordState');
   const modeSel = $('#serialMode');
   const webFields = $('#serialWebFields');
   const virtualFields = $('#serialVirtualFields');
@@ -445,6 +486,9 @@ function initSerialUI() {
     onMirror: n => {
       $('#serialRx').textContent = session.mirroring ? `镜像 ${n} 图` : '';
       if (mini) $('#serialMiniText').textContent = session.mirroring ? `镜像中 · ${n} 图` : '镜像中';
+    },
+    onRecord: n => {
+      if (recordState) recordState.textContent = session.recording ? `录制中 ${n}B` : (n ? `${n}B` : '');
     },
   });
   window.SerialUI = { session };
@@ -498,8 +542,34 @@ function initSerialUI() {
     const c = RMU.COLORS.find(x => x.key === o.color);
     return c ? c.label : '状态';
   }
+  let autoTimer = null;
+  let autoPos = 0;
+  function stopAutoDemo() {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+    if (miniAuto) {
+      miniAuto.textContent = '自动演示';
+      miniAuto.classList.remove('active');
+    }
+  }
+  function toggleAutoDemo() {
+    if (autoTimer) { stopAutoDemo(); return; }
+    if (!elfSim || !elfSim.rows || !elfSim.rows.length) return;
+    if (miniAuto) {
+      miniAuto.textContent = '停止演示';
+      miniAuto.classList.add('active');
+    }
+    autoPos = 0;
+    autoTimer = setInterval(() => {
+      if (!elfSim || !elfSim.rows.length || !session.mirroring) { stopAutoDemo(); return; }
+      const row = elfSim.rows[autoPos % elfSim.rows.length];
+      autoPos++;
+      row.apply((row.index + 1) % row.field.options.length);
+    }, 1200);
+  }
   function clearMiniStates() {
+    stopAutoDemo();
     if (miniStates) miniStates.innerHTML = '';
+    if (miniAuto) miniAuto.hidden = true;
     elfSim = null;
   }
   function stateIndexFor(field, fig) {
@@ -530,11 +600,11 @@ function initSerialUI() {
   }
   function renderMiniStates(project) {
     if (!miniStates) return;
-    miniStates.innerHTML = '';
-    elfSim = null;
+    clearMiniStates();
     const fields = project && project.cLogic && project.cLogic.fields || [];
     if (!fields.length) return;
-    elfSim = { project, fields, seq: 0 };
+    if (miniAuto) miniAuto.hidden = false;
+    elfSim = { project, fields, seq: 0, rows: [] };
     for (const field of fields.slice(0, 6)) {
       const fig = project.frames.default.find(f => f.name === field.target);
       const idx = stateIndexFor(field, fig);
@@ -553,6 +623,17 @@ function initSerialUI() {
       menu.setAttribute('role', 'listbox');
       menu.hidden = true;
       const items = [];
+      let current = idx;
+      const apply = i => {
+        if (i < 0 || i >= field.options.length) return;
+        current = i;
+        feedElfState(field, i);
+        setBtn(i);
+        items.forEach((x, k) => {
+          x.classList.toggle('active', k === i);
+          x.setAttribute('aria-selected', k === i ? 'true' : 'false');
+        });
+      };
       field.options.forEach((o, i) => {
         const item = document.createElement('button');
         item.type = 'button';
@@ -562,12 +643,8 @@ function initSerialUI() {
         item.textContent = stateOptionLabel(o);
         item.addEventListener('click', e => {
           e.stopPropagation();
-          feedElfState(field, i);
-          setBtn(i);
-          items.forEach((x, k) => {
-            x.classList.toggle('active', k === i);
-            x.setAttribute('aria-selected', k === i ? 'true' : 'false');
-          });
+          stopAutoDemo();
+          apply(i);
           menu.hidden = true;
           btn.setAttribute('aria-expanded', 'false');
           btn.focus();
@@ -587,6 +664,7 @@ function initSerialUI() {
       wrap.appendChild(btn);
       wrap.appendChild(menu);
       miniStates.appendChild(wrap);
+      elfSim.rows.push({ field, get index() { return current; }, apply });
     }
   }
   async function replayBytes(bytes, label) {
@@ -663,6 +741,12 @@ function initSerialUI() {
     }
     if (st.tx && st.txTotal) $('#serialTx').textContent = `${st.tx}/${st.txTotal} 包 · ~${st.txBytes}B`;
     else if (!session.busy) $('#serialTx').textContent = '';
+    if (recordBtn) {
+      recordBtn.disabled = !(connected || session.mirroring || session.recording);
+      recordBtn.textContent = session.recording ? '停止录制' : '开始录制';
+    }
+    if (recordSave) recordSave.hidden = session.recording || !session.recordCount;
+    if (recordState && session.recording) recordState.textContent = `录制中 ${session.recordCount}B`;
     applyMode();
   }
   function runSelfTest() {
@@ -817,6 +901,7 @@ function initSerialUI() {
     }
     renderState();
   });
+  bind('serialMiniAuto', toggleAutoDemo);
   bind('serialMiniStop', () => {
     session.stopMirror();
     clearMiniStates();
@@ -830,6 +915,25 @@ function initSerialUI() {
     renderState();
   });
   bind('serialClearLog', () => { logBox.textContent = ''; });
+  bind('serialRecord', () => {
+    if (session.recording) session.stopRecord();
+    else session.startRecord();
+    renderState();
+  });
+  bind('serialRecordSave', () => {
+    const bytes = session.recordData();
+    if (!bytes.length) return;
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+    a.download = `ui-capture-${stamp}.bin`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    appendLog('info', `下载录制：${bytes.length}B`);
+  });
   bind('serialSelfTest', runSelfTest);
   bind('serialLoopCurrent', async () => {
     try {

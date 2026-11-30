@@ -138,14 +138,18 @@ gcc -std=c11 -Wall -Wextra -I. main.c -o ui_test.exe -lws2_32
 
 > com0com 的两个端口是交叉的：程序开 COM6，网桥开 COM5。没有安装 serialport 时，`--com` 会提示但 TCP/WS 仍可正常使用。
 
-## 5. 双向发送
+## 5. 录制与回放
+
+From Robot 监视时点「开始录制」，串口/虚拟串口收到的原始 0x0301 字节会缓存；点「停止录制」后可下载 `ui-capture-*.bin`，再用快速测试「回放 .bin」重现同一段动态过程。
+
+## 6. 双向发送
 
 虚拟串口是双向的：
 
 - 测试程序 → TCP/COM → 仿真器：From Robot 镜像。
 - 仿真器「发送当前帧」→ 网桥 → 所有已连接的 TCP/COM：可用于测试你自己的接收端。
 
-## 6. 常见问题
+## 7. 常见问题
 
 | 现象 | 处理 |
 |---|---|
@@ -155,7 +159,7 @@ gcc -std=c11 -Wall -Wextra -I. main.c -o ui_test.exe -lws2_32
 | HTTPS 公共站点连不上 ws://127.0.0.1 | Chrome/Edge 已实测允许 localhost WebSocket；其他浏览器若拦截，用本地静态服务打开仿真器 |
 | 端口被占用 | `--ws 8785 --tcp 8786`，并在仿真器改桥地址 |
 
-## 7. 已验证范围
+## 8. 已验证范围
 
 - 浏览器：Chrome/Edge 内核，localhost 与 GitHub Pages HTTPS 均能连 `ws://127.0.0.1`。
 - 收发：有效 0x0301 帧经 TCP → 网桥 → WebSocket → 仿真器镜像 2 个图元；仿真器「发送当前帧」反向收到 14 包 / 1007B。

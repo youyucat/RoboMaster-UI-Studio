@@ -581,6 +581,18 @@ test('elf: 非 ELF 文件明确报错', () => {
   assert.throws(() => RMU.importElf(new Uint8Array([1, 2, 3, 4]), 'bad.elf'), /ELF/);
 });
 
+test('serial: 录制 0x0301 原始字节', () => {
+  const session = new window.SerialSession({});
+  session.startRecord();
+  session.feed(Uint8Array.of(0xA5, 1, 2));
+  session.feed(Uint8Array.of(3, 4));
+  assert.strictEqual(session.recordCount, 5);
+  assert.deepStrictEqual([...session.recordData()], [0xA5, 1, 2, 3, 4]);
+  const out = session.stopRecord();
+  assert.deepStrictEqual([...out], [0xA5, 1, 2, 3, 4]);
+  assert.strictEqual(session.recording, false);
+});
+
 test('shared: 组件分类写入/读取与非法分类回退', () => {
   assert.ok(RMU.COMPONENT_CATEGORIES.includes('指示灯组'));
   assert.ok(RMU.COMPONENT_CATEGORIES.includes('战队预设'));

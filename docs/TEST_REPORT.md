@@ -12,7 +12,7 @@
 node tests/run.js
 ```
 
-结果：**29/29 通过**
+结果：**30/30 通过**
 
 | 用例 | 结果 |
 |---|---|
@@ -45,9 +45,12 @@ node tests/run.js
 | DWARF 动态状态提取（真实 RM-JIT-RC ELF） | PASS：小陀螺 OFF/VARY/CONST、摩擦轮 ON/OFF、拨弹盘 ON/OFF、发射 SINGLE/AUTO/BURST3/OFF、发射档 ECO/NORMAL/BURST、热量档 4 档 |
 | 迷你条动态模拟 | PASS：摩擦轮切 ON → 发送 0x110 文本帧 → 画布 FRICT 变绿并显示 ON [RMB] |
 | 迷你条向上弹出层 | PASS：发射档菜单在按钮上方展开，ECO/NORMAL/BURST 三档无遮挡；切 BURST 显示黄色 BURST 12.0/s [X] |
+| 动态自动演示 | PASS：轮播小陀螺/摩擦轮等状态，连续发送 0x110，画布同步变化 |
+| From Robot 录制 | PASS：录制 60B，停止后下载按钮出现 |
 | 非 ELF 文件 | PASS：明确报错，不崩溃 |
 | 指定初始化与原始 0x0301 字节数组解析 | PASS |
 | `.bin` 帧长与串口帧一致 | PASS |
+| 串口原始字节录制/导出 | PASS：2 段 5B 拼接、停止后数据保持 |
 
 ## 2. C 代码编译
 
