@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130do">
+<link rel="stylesheet" href="css/style.css?v=20261130dp">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -169,6 +169,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
         <div class="tree-actions">
           <button class="tree-btn" id="btnNewProjectTree" title="新建工程">+ 工程</button>
           <button class="tree-btn" id="btnCopyProject" title="复制当前工程">复制</button>
+          <button class="tree-btn" id="btnTemplateProject" title="从内置模板新建工程">模板</button>
           <button class="tree-btn" id="btnAddFrame" title="新建帧">+ 帧</button>
         </div>
       </div>
@@ -398,6 +399,24 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   <button class="btn btn-sm" id="serialMiniOpen">面板</button>
 </div>
 
+<!-- 工程模板 -->
+<div class="modal-backdrop" id="modalTemplate" hidden>
+  <div class="modal modal-credit" role="dialog" aria-modal="true" aria-label="工程模板">
+    <header class="modal-head">
+      <h2>从模板新建</h2>
+      <div class="modal-head-actions"><button class="icon-btn modal-close" data-close aria-label="关闭">×</button></div>
+    </header>
+    <div class="modal-body">
+      <p class="serial-hint">模板只包含通用协议图形，不含任何战队私有设计；新建后可继续编辑。</p>
+      <div class="tpl-list">
+        <button class="tpl-option" data-tpl="blank"><b>空白工程</b><span>1920×1080 空画布</span></button>
+        <button class="tpl-option" data-tpl="infantry"><b>步兵基础 HUD</b><span>准星 + 血量条 + 功率条 + 热量条 + 弹量</span></button>
+        <button class="tpl-option" data-tpl="sentry"><b>哨兵基础 HUD</b><span>准星 + 血量条 + 功率条 + 自瞄灯 + 环形热量</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- 工程署名 -->
 <div class="modal-backdrop" id="modalCredit" hidden>
   <div class="modal modal-credit" role="dialog" aria-modal="true" aria-label="工程署名与来源">
@@ -557,19 +576,19 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130do"></script>
-<script src="js/dynamic.js?v=20261130do"></script>
-<script src="js/codegen.js?v=20261130do"></script>
-<script src="js/projects.js?v=20261130do"></script>
-<script src="js/model.js?v=20261130do"></script>
-<script src="js/view.js?v=20261130do"></script>
-<script src="js/presets.js?v=20261130do"></script>
-<script src="js/shared.js?v=20261130do"></script>
-<script src="js/clogic.js?v=20261130do"></script>
-<script src="js/cimport.js?v=20261130do"></script>
-<script src="js/main.js?v=20261130do"></script>
-<script src="js/serial.js?v=20261130do"></script>
-<script src="js/elf.js?v=20261130do"></script>
-<script src="js/elfdwarf.js?v=20261130do"></script>
+<script src="js/protocol.js?v=20261130dp"></script>
+<script src="js/dynamic.js?v=20261130dp"></script>
+<script src="js/codegen.js?v=20261130dp"></script>
+<script src="js/projects.js?v=20261130dp"></script>
+<script src="js/model.js?v=20261130dp"></script>
+<script src="js/view.js?v=20261130dp"></script>
+<script src="js/presets.js?v=20261130dp"></script>
+<script src="js/shared.js?v=20261130dp"></script>
+<script src="js/clogic.js?v=20261130dp"></script>
+<script src="js/cimport.js?v=20261130dp"></script>
+<script src="js/main.js?v=20261130dp"></script>
+<script src="js/serial.js?v=20261130dp"></script>
+<script src="js/elf.js?v=20261130dp"></script>
+<script src="js/elfdwarf.js?v=20261130dp"></script>
 </body>
 </html>

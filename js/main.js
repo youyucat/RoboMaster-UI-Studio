@@ -503,6 +503,38 @@ $('#btnCopyProject')?.addEventListener('click', () => {
     toast('复制工程失败', 'error');
   }
 });
+function presetDefaultParams(preset) {
+  const params = {};
+  for (const p of preset.params || []) params[p.key] = p.def;
+  return params;
+}
+function buildTemplate(kind) {
+  const cfg = {
+    infantry: { name: '步兵基础 HUD', presets: ['crosshair', 'hp-bar', 'power-bar', 'heat-bar', 'ammo-count'] },
+    sentry: { name: '哨兵基础 HUD', presets: ['crosshair', 'hp-bar', 'power-bar', 'autoaim-light', 'heat-ring'] },
+    blank: { name: '未命名工程', presets: [] },
+  }[kind] || { name: '未命名工程', presets: [] };
+  Model.newProject(cfg.name);
+  for (const id of cfg.presets) {
+    const preset = (RMU.PRESETS || []).find(p => p.id === id);
+    if (!preset) continue;
+    Model.insertFigures(preset.build(presetDefaultParams(preset)));
+    if (preset.signals && RMU.Dynamic) RMU.Dynamic.merge(Model.s.project, preset.signals);
+  }
+  Model.scheduleSave();
+  Model.emit({ meta: true, changed: true });
+  setLeftMode('project');
+  renderProjects();
+  renderFigList();
+  renderMeta();
+  View.fit();
+  closeModal('#modalTemplate');
+  toast(`已从模板新建「${cfg.name}」`, 'info');
+}
+$('#btnTemplateProject')?.addEventListener('click', () => openModal('#modalTemplate'));
+document.querySelectorAll('#modalTemplate [data-tpl]').forEach(btn => {
+  btn.addEventListener('click', () => buildTemplate(btn.dataset.tpl));
+});
 $('#btnAddFrame')?.addEventListener('click', () => {
   Model.addFrame();
   setLeftMode('project');
