@@ -28,6 +28,23 @@ const hex2 = b => '0x' + (b & 0xff).toString(16).padStart(2, '0').toUpperCase();
 const ctext = s => String(s || '').replace(/\*\//g, '* /').replace(/[\u0000-\u001F\u007F]+/g, ' ').trim();
 const mdtext = s => String(s || '').replace(/[\u0000-\u001F\u007F]+/g, ' ').trim();
 
+const cfloat = v => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '0.0f';
+  let s = String(Math.round(n * 1000) / 1000);
+  if (!s.includes('.')) s += '.0';
+  return s + 'f';
+};
+const cstr = s => '"' + String(s == null ? '' : s)
+  .split('\\').join('\\\\')
+  .split('"').join('\\"')
+  .replace(/[^\x20-\x7e]/g, '?') + '"';
+const cident = s => {
+  let v = cid(s) || 'sig';
+  if (!/^[A-Za-z_]/.test(v)) v = 's_' + v;
+  return v;
+};
+
 function colorIndexOf(f) {
   let key = f.color;
   if (key && key[0] === '#') {
@@ -242,7 +259,188 @@ function emitSendSequence(frame) {
   return out;
 }
 
-function emitFrame(frames, mode) {
+const GEOM_FIELDS = ['x', 'y', 'x2', 'y2', 'r', 'rx', 'ry', 'a0', 'a1', 'width', 'fontSize'];
+const FIELD_REF = {
+  x: 'start_x', y: 'start_y', x2: 'detail_d', y2: 'detail_e',
+  r: 'detail_c', rx: 'detail_d', ry: 'detail_e',
+  a0: 'detail_a', a1: 'detail_b', width: 'width', fontSize: 'detail_a',
+};
+const FIELD_RANGE = {
+  x: [0, 1920], y: [0, 1080], x2: [0, 1920], y2: [0, 1080],
+  r: [0, 1023], rx: [0, 2047], ry: [0, 2047],
+  a0: [0, 359], a1: [0, 359], width: [1, 30], fontSize: [1, 511],
+};
+function refOf(o, key) {
+  const base = o.isText ? o.varName + '.head' : o.varName;
+  return base + '.' + (FIELD_REF[key] || 'detail_a');
+}
+function colorRefOf(o) {
+  return (o.isText ? o.varName + '.head' : o.varName) + '.color';
+}
+function colorIndexFor(v) {
+  return colorIndexOf({ color: v });
+}
+function signalBindings(project, frame) {
+  const map = new Map();
+  if (!project.dynamic || !Array.isArray(project.dynamic.signals)) return map;
+  for (const o of [...frame.dynFigures, ...frame.dynTexts]) {
+    const d = o.f && o.f.dyn;
+    if (!d || !d.enabled || !d.signal) continue;
+    const sig = project.dynamic.signals.find(s => s.id === d.signal);
+    if (!sig) continue;
+    if (!map.has(sig.id)) map.set(sig.id, { sig, objs: [] });
+    map.get(sig.id).objs.push(o);
+  }
+  return map;
+}
+function numericMapEntries(obj) {
+  if (!obj || typeof obj !== 'object') return [];
+  return Object.keys(obj).map(k => [Number(k), obj[k]]).filter(([k]) => Number.isFinite(k));
+}
+function fixedGeomValue(key, raw) {
+  const range = FIELD_RANGE[key];
+  let n = Math.round(Number(raw));
+  if (!Number.isFinite(n)) n = 0;
+  if (key === 'a0' || key === 'a1') n = ((n % 360) + 360) % 360;
+  else n = Math.max(range[0], Math.min(range[1], n));
+  return n;
+}
+function emitSignalRuntime(project, frame) {
+  const bindings = signalBindings(project, frame);
+  if (!bindings.size) return [];
+  const allObjs = [...bindings.values()].flatMap(x => x.objs);
+  const effectOf = o => (o.f.dyn && o.f.dyn.effect) || '';
+  const geomMapFields = o => Object.keys((o.f.dyn && o.f.dyn.geomMap) || {})
+    .flatMap(key => Object.keys(o.f.dyn.geomMap[key] || {}));
+  const needClamp = allObjs.some(o => {
+    const e = effectOf(o);
+    if (GEOM_FIELDS.includes(e) && e !== 'a0' && e !== 'a1') return true;
+    return geomMapFields(o).some(k => k !== 'a0' && k !== 'a1');
+  });
+  const needAngle = allObjs.some(o => ['a0', 'a1'].includes(effectOf(o)) || geomMapFields(o).some(k => k === 'a0' || k === 'a1'));
+  const needTextFixed = allObjs.some(o => o.isText && effectOf(o) === 'text' && !(o.f.dyn.textMap && Object.keys(o.f.dyn.textMap).length));
+  const k = frame.key;
+  const out = [];
+  out.push('');
+  out.push(`/* ---- 实机动态信号: ${frame.name} ---- */`);
+  if (needClamp) {
+    out.push(`static int32_t rm_ui_${k}_clampi(float v, int32_t lo, int32_t hi) {`);
+    out.push('    int32_t x = (int32_t)(v >= 0.0f ? v + 0.5f : v - 0.5f);');
+    out.push('    return x < lo ? lo : (x > hi ? hi : x);');
+    out.push('}');
+  }
+  if (needAngle) {
+    out.push(`static uint16_t rm_ui_${k}_angle(float v) {`);
+    out.push('    int32_t x = (int32_t)(v >= 0.0f ? v + 0.5f : v - 0.5f);');
+    out.push('    x %= 360; if (x < 0) x += 360;');
+    out.push('    return (uint16_t)x;');
+    out.push('}');
+  }
+  if (needTextFixed) {
+    out.push(`static void rm_ui_${k}_text_fixed(rm_ui_text_t *t, float value, uint8_t decimals) {`);
+    out.push('    int32_t scale = decimals == 0 ? 1 : decimals == 1 ? 10 : decimals == 2 ? 100 : 1000;');
+    out.push('    int32_t iv = (int32_t)(value * (float)scale + (value >= 0.0f ? 0.5f : -0.5f));');
+    out.push('    char buf[20]; uint8_t n = 0;');
+    out.push("    if (iv < 0) { buf[n++] = '-'; iv = -iv; }");
+    out.push('    int32_t whole = iv / scale, frac = iv % scale;');
+    out.push('    char tmp[12]; uint8_t tn = 0;');
+    out.push("    if (whole == 0) tmp[tn++] = '0';");
+    out.push("    while (whole > 0) { tmp[tn++] = (char)('0' + whole % 10); whole /= 10; }");
+    out.push('    while (tn) buf[n++] = tmp[--tn];');
+    out.push("    if (decimals) { buf[n++] = '.'; int32_t div = scale / 10; while (div) { buf[n++] = (char)('0' + (frac / div) % 10); div /= 10; } }");
+    out.push("    buf[n] = '\\0';");
+    out.push('    rm_ui_text_set_width(t, buf, n);');
+    out.push('}');
+  }
+  for (const { sig, objs } of bindings.values()) {
+    const sk = cident(sig.id);
+    const needKey = objs.some(o => {
+      const d = o.f.dyn;
+      if (!(d.effect === 'state' || d.effect === 'color' || d.effect === 'text')) return false;
+      return !!((d.textMap && Object.keys(d.textMap).length) || (d.colorMap && Object.keys(d.colorMap).length) || (d.geomMap && Object.keys(d.geomMap).length));
+    });
+    out.push(`static void rm_ui_${k}_sig_${sk}_apply(float n, float value) {`);
+    if (needKey) out.push('    int32_t key = (int32_t)(value >= 0.0f ? value + 0.5f : value - 0.5f);');
+    for (const o of objs) {
+      const d = o.f.dyn;
+      const e = d.effect;
+      if (GEOM_FIELDS.includes(e)) {
+        const range = FIELD_RANGE[e];
+        const mapped = `${cfloat(d.min)} + n * (${cfloat(d.max)} - ${cfloat(d.min)})`;
+        const expr = (e === 'a0' || e === 'a1')
+          ? `rm_ui_${k}_angle(${mapped})`
+          : `rm_ui_${k}_clampi(${mapped}, ${range[0]}, ${range[1]})`;
+        out.push(`    ${refOf(o, e)} = ${expr};`);
+        continue;
+      }
+      if (e === 'color') {
+        const map = numericMapEntries(d.colorMap);
+        if (map.length) {
+          for (const [key, val] of map) out.push(`    if (key == ${key}) ${colorRefOf(o)} = ${colorIndexFor(val)};`);
+        } else {
+          const cols = (Array.isArray(d.colors) && d.colors.length ? d.colors : ['green', 'yellow', 'orange']).slice(0, 3);
+          out.push(`    if (n < 0.333333f) ${colorRefOf(o)} = ${colorIndexFor(cols[0])};`);
+          out.push(`    else if (n < 0.666667f) ${colorRefOf(o)} = ${colorIndexFor(cols[1])};`);
+          out.push(`    else ${colorRefOf(o)} = ${colorIndexFor(cols[2] || cols[0])};`);
+        }
+        continue;
+      }
+      if (e === 'state') {
+        const gmap = d.geomMap || {};
+        const gkeys = Object.keys(gmap);
+        for (const key of gkeys) {
+          const fields = gmap[key] || {};
+          out.push(`    if (key == ${key}) {`);
+          for (const fkey of Object.keys(fields)) {
+            if (!FIELD_REF[fkey]) continue;
+            out.push(`        ${refOf(o, fkey)} = ${fixedGeomValue(fkey, fields[fkey])};`);
+          }
+          out.push('    }');
+        }
+        if (o.isText && d.textMap) {
+          for (const [key, val] of numericMapEntries(d.textMap)) out.push(`    if (key == ${key}) rm_ui_text_set(&${o.varName}, ${cstr(val)});`);
+        }
+        if (d.colorMap) {
+          for (const [key, val] of numericMapEntries(d.colorMap)) out.push(`    if (key == ${key}) ${colorRefOf(o)} = ${colorIndexFor(val)};`);
+        } else if (!o.isText && !gkeys.length) {
+          const cols = (Array.isArray(d.colors) && d.colors.length ? d.colors : ['green', 'yellow', 'orange']).slice(0, 3);
+          out.push(`    if (n < 0.333333f) ${colorRefOf(o)} = ${colorIndexFor(cols[0])};`);
+          out.push(`    else if (n < 0.666667f) ${colorRefOf(o)} = ${colorIndexFor(cols[1])};`);
+          out.push(`    else ${colorRefOf(o)} = ${colorIndexFor(cols[2] || cols[0])};`);
+        }
+        continue;
+      }
+      if (e === 'text') {
+        const map = numericMapEntries(d.textMap);
+        if (map.length) {
+          if (o.isText) for (const [key, val] of map) out.push(`    if (key == ${key}) rm_ui_text_set(&${o.varName}, ${cstr(val)});`);
+          if (d.colorMap) for (const [key, val] of numericMapEntries(d.colorMap)) out.push(`    if (key == ${key}) ${colorRefOf(o)} = ${colorIndexFor(val)};`);
+        } else if (o.isText) {
+          out.push(`    rm_ui_${k}_text_fixed(&${o.varName}, value, ${clamp(d.decimals, 0, 3)});`);
+        } else if (o.f.type === 'int') {
+          out.push(`    rm_ui_int_set(&${o.varName}, (int32_t)(value >= 0.0f ? value + 0.5f : value - 0.5f));`);
+        } else if (o.f.type === 'float') {
+          out.push(`    rm_ui_float_set(&${o.varName}, value);`);
+        }
+      }
+    }
+    out.push('}');
+    out.push(`void rm_ui_${k}_signal_${sk}(float value) {`);
+    out.push(`    float n = (value - ${cfloat(sig.min)}) / (${cfloat(sig.max)} - ${cfloat(sig.min)});`);
+    out.push('    if (n < 0.0f) n = 0.0f; else if (n > 1.0f) n = 1.0f;');
+    out.push(`    rm_ui_${k}_sig_${sk}_apply(n, value);`);
+    out.push('}');
+    out.push(`void rm_ui_${k}_signal_${sk}_norm(uint16_t n1000) {`);
+    out.push('    if (n1000 > 1000) n1000 = 1000;');
+    out.push('    float n = (float)n1000 / 1000.0f;');
+    out.push(`    float value = ${cfloat(sig.min)} + n * (${cfloat(sig.max)} - ${cfloat(sig.min)});`);
+    out.push(`    rm_ui_${k}_sig_${sk}_apply(n, value);`);
+    out.push('}');
+  }
+  return out;
+}
+
+function emitFrame(frames, mode, project) {
   const out = [];
   for (const frame of frames) {
     const k = frame.key;
@@ -427,6 +625,7 @@ function emitFrame(frames, mode) {
     out.push(`    rm_ui_${k}_update();`);
     out.push('    return rm_ui_tx_count;');
     out.push('}');
+    out.push(...emitSignalRuntime(project, frame));
     out.push('');
   }
   return out;
@@ -542,6 +741,8 @@ function emitHeader(project, frames, mode, diagnostics, backend) {
   out.push('');
   out.push('void rm_ui_text_set(rm_ui_text_t *t, const char *s);');
   out.push('void rm_ui_text_set_width(rm_ui_text_t *t, const char *s, uint8_t width);');
+  out.push('void rm_ui_int_set(rm_ui_figure_t *f, int32_t value);');
+  out.push('void rm_ui_float_set(rm_ui_figure_t *f, float value);');
   out.push('void rm_ui_clear_layer(uint8_t layer);   /* 慎用: 会删同层所有对象 */');
   out.push('void rm_ui_line_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t x2, uint16_t y2, uint8_t color, uint8_t layer, uint8_t width);');
   out.push('void rm_ui_rect_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t x2, uint16_t y2, uint8_t color, uint8_t layer, uint8_t width);');
@@ -562,6 +763,11 @@ function emitHeader(project, frames, mode, diagnostics, backend) {
     out.push(`void rm_ui_${frame.key}_redraw_step(void);`);
     out.push(`void rm_ui_${frame.key}_redraw_all(void);`);
     out.push(`uint8_t rm_ui_${frame.key}_tick(uint32_t now_ms);`);
+    for (const { sig } of signalBindings(project, frame).values()) {
+      const sk = cident(sig.id);
+      out.push(`void rm_ui_${frame.key}_signal_${sk}(float value);`);
+      out.push(`void rm_ui_${frame.key}_signal_${sk}_norm(uint16_t n1000);`);
+    }
     out.push('');
   }
   out.push('#ifdef __cplusplus');
@@ -730,6 +936,17 @@ function emitSource(project, frames, mode) {
   out.push('    t->head.detail_b = (uint8_t)n;');
   out.push('}');
   out.push('');
+  out.push('static void rm_ui_number_bits(rm_ui_figure_t *f, int32_t value) {');
+  out.push('    uint32_t u = (uint32_t)value;');
+  out.push('    f->detail_c = u & 0x3FF;');
+  out.push('    f->detail_d = (u >> 10) & 0x7FF;');
+  out.push('    f->detail_e = (u >> 21) & 0x7FF;');
+  out.push('}');
+  out.push('void rm_ui_int_set(rm_ui_figure_t *f, int32_t value) { rm_ui_number_bits(f, value); }');
+  out.push('void rm_ui_float_set(rm_ui_figure_t *f, float value) {');
+  out.push('    rm_ui_number_bits(f, (int32_t)(value * 1000.0f + (value >= 0.0f ? 0.5f : -0.5f)));');
+  out.push('}');
+  out.push('');
   out.push('void rm_ui_clear_layer(uint8_t layer) { uint8_t p[2] = { 1, layer }; rm_ui_send_content(0x0100, p, 2); }');
   out.push('');
   out.push('static void rm_ui_base_set(rm_ui_figure_t *f, uint8_t type, uint8_t color, uint8_t layer, uint8_t width) {');
@@ -787,7 +1004,7 @@ function emitSource(project, frames, mode) {
     }
     out.push('');
   }
-  out.push(...emitFrame(frames, mode));
+  out.push(...emitFrame(frames, mode, project));
   return out.join('\n');
 }
 
@@ -869,6 +1086,8 @@ function emitReadme(project, frames, mode, diagnostics) {
   out.push('void rm_ui_clear_layer(uint8_t layer); /* 慎用: 删整层 */');
   out.push('void rm_ui_text_set(rm_ui_text_t *t, const char *s);');
   out.push('void rm_ui_text_set_width(rm_ui_text_t *t, const char *s, uint8_t width);');
+  out.push('void rm_ui_int_set(rm_ui_figure_t *f, int32_t value);');
+  out.push('void rm_ui_float_set(rm_ui_figure_t *f, float value);');
   out.push('```');
   out.push('');
   if (mode === 'mixed') {
@@ -893,10 +1112,32 @@ function emitReadme(project, frames, mode, diagnostics) {
     if (!exText) exText = f.dynTexts[0] || null;
   }
   if (!exFrame) exFrame = frames[0] || null;
+  let hasSignal = false;
+  const sigLines = [];
+  for (const f of frames) {
+    for (const { sig } of signalBindings(project, f).values()) {
+      hasSignal = true;
+      const sk = cident(sig.id);
+      sigLines.push(`- \`rm_ui_${f.key}_signal_${sk}(float value)\` / \`rm_ui_${f.key}_signal_${sk}_norm(uint16_t 0..1000)\` · ${mdtext(sig.name || sig.id)} (${sig.min}~${sig.max}${sig.unit || ''})`);
+    }
+  }
+  if (hasSignal) {
+    out.push('## 实机动态信号');
+    out.push('设计器里的动态绑定只是播放预览；实机需要把传感器/裁判系统数据注入下面这些函数，再调用 `tick()` 发送变化：');
+    out.push('```c');
+    out.push('rm_ui_<frame>_signal_<id>(value);       /* 按信号真实范围注入 */');
+    out.push('rm_ui_<frame>_signal_<id>_norm(0..1000); /* 或按 0~1000 归一化注入 */');
+    out.push('rm_ui_<frame>_tick(now_ms);');
+    out.push('```');
+    for (const line of sigLines) out.push(line);
+    out.push('');
+    out.push('未绑定动态信号的静态图形只在 `init/remove` 发送；数字对象用 `rm_ui_int_set` / `rm_ui_float_set` 修改。');
+    out.push('');
+  }
   out.push('## 修改对象');
   out.push('所有对象以 `rm_ui_<frame>_<name>` 暴露。例如：');
   out.push('```c');
-  if (exNum) out.push(`${exNum.varName}.value = 35;   /* 动态数字 */`);
+  if (exNum) out.push(`${exNum.f.type === 'float' ? 'rm_ui_float_set' : 'rm_ui_int_set'}(&${exNum.varName}, ${exNum.f.type === 'float' ? '35.0f' : '35'});   /* 动态数字 */`);
   else if (!exText) out.push('/* 本帧没有动态对象；静态对象只在 init/remove 发送 */');
   if (exText) out.push(`rm_ui_text_set(&${exText.varName}, "READY"); /* 已绑定文字 */`);
   if (exFrame) out.push(`rm_ui_${exFrame.key}_update();`);
@@ -938,6 +1179,7 @@ function generate(project, opts) {
       stats: {},
     };
   }
+  if (RMU.Dynamic) RMU.Dynamic.ensure(project);
   const diagnostics = validateProject(project, mode);
   const frames = buildFrames(project);
   const cm = project.meta || {};

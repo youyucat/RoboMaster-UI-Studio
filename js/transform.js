@@ -253,7 +253,7 @@ function scale(figs, sx, sy, anchor, opts) {
     } else if (o.type === 'text' || o.type === 'int' || o.type === 'float') {
       o.fontSize = fontOf(f.fontSize * area);
     }
-    if (opts.scaleWidth !== false && f.width !== undefined) {
+    if (opts.scaleWidth === true && f.width !== undefined) {
       o.width = widthOf(f.width * area);
     }
     out.push(o);

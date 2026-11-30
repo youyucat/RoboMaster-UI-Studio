@@ -671,6 +671,7 @@ test('transform: 非等比缩放正圆变椭圆', () => {
   assert.strictEqual(r.figs[0].type, 'ellipse');
   assert.strictEqual(r.figs[0].rx, 40);
   assert.strictEqual(r.figs[0].ry, 20);
+  assert.strictEqual(r.figs[0].width, 2);
 });
 
 test('transform: 翻转圆弧角度与文字告警', () => {
@@ -683,6 +684,24 @@ test('transform: 翻转圆弧角度与文字告警', () => {
   const r2 = T.rotate([t], 90);
   assert.ok(r2.warnings.some(w => w.includes('字符')));
   assert.strictEqual(r2.figs[0].type, 'text');
+});
+
+test('codegen: 动态信号生成实机注入函数与数值 setter', () => {
+  const p = RMU.emptyProject();
+  p.frames.default = [
+    { name: 'A01', type: 'rect', x: 100, y: 100, x2: 300, y2: 120, width: 2, color: 'cyan', layer: 0,
+      dyn: { enabled: true, signal: 'heat', effect: 'x2', min: 300, max: 900 } },
+    { name: 'A02', type: 'int', x: 320, y: 100, fontSize: 20, value: 0, width: 2, color: 'white', layer: 0,
+      dyn: { enabled: true, signal: 'heat', effect: 'text', min: 0, max: 100, decimals: 0 } },
+  ];
+  p.dynamic = { signals: [{ id: 'heat', name: '热量', min: 0, max: 100, period: 4, wave: 'sine', steps: [0, 100], unit: '%' }] };
+  const r = RMU.generateC(p, { mode: 'mixed' });
+  assert.ok(r.ok);
+  assert.ok(r.files['rm_ui.h'].includes('rm_ui_default_signal_heat(float value)'));
+  assert.ok(r.files['rm_ui.h'].includes('rm_ui_int_set(rm_ui_figure_t *f, int32_t value)'));
+  assert.ok(r.files['rm_ui.c'].includes('void rm_ui_default_signal_heat_norm(uint16_t n1000)'));
+  assert.ok(r.files['rm_ui.c'].includes('rm_ui_default_A01.detail_d ='));
+  assert.ok(r.files['rm_ui.c'].includes('rm_ui_int_set(&rm_ui_default_A02'));
 });
 
 test('bin: 导出帧数与串口帧一致', () => {

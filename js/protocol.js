@@ -369,6 +369,25 @@ RMU.validateFigure = function(f) {
     if (f.type === 'arc' && (f.a0 < 0 || f.a0 > 359 || f.a1 < 0 || f.a1 > 359)) items.push({ level:'error', name:f.name, msg:'弧线角度需在 0~359' });
   }
   if (f.width > L.widthMax) items.push({ level:'error', name:f.name, msg:`线宽 ${f.width} > ${L.widthMax}` });
+  /* 可见区域包围盒: 不改变设计, 只提示会溢出/压到别的 UI 的对象 */
+  let bx0 = f.x, bx1 = f.x, by0 = f.y, by1 = f.y;
+  if (f.type === 'line' || f.type === 'rect') {
+    bx0 = Math.min(f.x, f.x2); bx1 = Math.max(f.x, f.x2);
+    by0 = Math.min(f.y, f.y2); by1 = Math.max(f.y, f.y2);
+  } else if (f.type === 'round') {
+    bx0 = f.x - f.r; bx1 = f.x + f.r; by0 = f.y - f.r; by1 = f.y + f.r;
+  } else if (f.type === 'ellipse' || f.type === 'arc') {
+    bx0 = f.x - f.rx; bx1 = f.x + f.rx; by0 = f.y - f.ry; by1 = f.y + f.ry;
+  } else if (f.type === 'text' || f.type === 'int' || f.type === 'float') {
+    const label = f.type === 'text' ? String(f.text || '') : String(f.value == null ? 0 : f.value);
+    const cell = f.cell && /^[ -~]*$/.test(label);
+    const fs = f.fontSize || 20;
+    bx0 = f.x; bx1 = f.x + fs * (cell ? 1 : 0.62) * Math.max(1, label.length);
+    by0 = f.y - fs * 0.3; by1 = f.y + fs;
+  }
+  if (bx0 < 0 || bx1 > L.screenW || by0 < 0 || by1 > L.screenH) {
+    items.push({ level:'warn', name:f.name, msg:`图形包围盒 ${Math.round(bx0)},${Math.round(by0)} ~ ${Math.round(bx1)},${Math.round(by1)} 超出可见区域 1920×1080，实机会被裁切或压到其他 UI` });
+  }
   if (f.type === 'text' || f.type === 'int' || f.type === 'float') {
     if (f.fontSize > L.fontSizeMax) items.push({ level:'error', name:f.name, msg:`字号 ${f.fontSize} > ${L.fontSizeMax}` });
     if (f.type === 'text') {

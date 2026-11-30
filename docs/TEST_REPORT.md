@@ -12,7 +12,7 @@
 node tests/run.js
 ```
 
-结果：**35/35 通过**
+结果：**36/36 通过**
 
 | 用例 | 结果 |
 |---|---|
@@ -25,6 +25,7 @@ node tests/run.js
 | 变换: 矩形任意角烘焙为 4 条同组线 | PASS |
 | 变换: 非等比缩放正圆转椭圆 | PASS |
 | 变换: 圆弧翻转角度与文字告警 | PASS |
+| 动态 C 信号 | PASS：生成 signal/norm 注入函数与 int/float setter；`rm_ui_int_set`、`detail_d` 映射 |
 | step 状态序列 / 文本颜色映射 / 固定注入 | PASS |
 | `.rmui` 导出/导入保留 meta 与图形，不再写红蓝方字段 | PASS |
 | 工程不含 team 字段；2027 兵种编号 1/3/4/5/6/7/8/9（含重装） | PASS |
