@@ -291,6 +291,8 @@ kbd {
 .tool-btn span { font-size: 11px; }
 .tool-btn kbd { position: absolute; top: 2px; right: 3px; font-size: 9px; padding: 0 2px; border: 0; background: none; color: var(--text-low); }
 .tool-btn:hover { background: var(--bg-hover); color: var(--text-hi); }
+.tool-btn:disabled { opacity: 0.38; cursor: not-allowed; }
+.tool-btn:disabled:hover { background: var(--bg-panel-2); color: var(--text-mid); }
 .tool-btn:active { transform: scale(0.97); }
 .tool-btn.active { background: var(--accent-dim); border-color: var(--accent); color: #fff; }
 .tool-btn.active kbd { color: rgba(255,255,255,0.75); }
@@ -823,6 +825,7 @@ kbd {
 }
 .toast-error { border-left-color: var(--err); }
 .toast-info { border-left-color: var(--team-blue); }
+.toast-warn { border-left-color: var(--warn, #F0B429); }
 .toast.out { opacity: 0; transform: translateY(6px); transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
 
@@ -1732,6 +1735,9 @@ kbd {
 .shape-grid { grid-template-columns: repeat(4, 1fr); }
 .shape-grid .tool-btn { padding: 6px 2px 4px; }
 .shape-grid .tool-btn span { font-size: 10px; }
+.transform-grid { grid-template-columns: repeat(4, 1fr); }
+.transform-grid .tool-btn { padding: 6px 1px 4px; }
+.transform-grid .tool-btn span { font-size: 9px; letter-spacing: -0.2px; }
 .draw-colors { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .draw-swatch {
   width: 22px;

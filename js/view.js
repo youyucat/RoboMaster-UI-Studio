@@ -7,6 +7,7 @@
 (function() {
 const RMU = window.RMU;
 const Model = window.Model;
+const Transform = window.RMTransform;
 
 const L = RMU.LIMITS;
 const TAU = Math.PI * 2;
@@ -20,7 +21,7 @@ const View = {
   dpr: 1,
   tool: 'select',
   spaceDown: false,
-  dragging: null,   // {mode:'move'|'handle'|'draw'|'pan', ...}
+  dragging: null,   // {mode:'move'|'scale'|'rotate'|'draw'|'pan', ...}
   hover: null,
   runtime: null,    // 播放时: 运行时图形列表(替代编辑内容)
   snapEnabled: true,/* 吸附/对齐辅助线 */
@@ -73,6 +74,15 @@ const View = {
   toProto(sx, sy) {
     return [Math.round((sx - this.panX) / this.zoom), Math.round(L.screenH - (sy - this.panY) / this.zoom)];
   },
+  toProtoF(sx, sy) {
+    return [(sx - this.panX) / this.zoom, L.screenH - (sy - this.panY) / this.zoom];
+  },
+  selectedFigures() {
+    return Model.s.selected.map(n => Model.getFigure(n)).filter(Boolean);
+  },
+  selectionBounds() {
+    return Transform ? Transform.bounds(this.selectedFigures()) : null;
+  },
 
   /* ---- 事件绑定 ---- */
   bind() {
@@ -83,16 +93,10 @@ const View = {
     };
     const figAt = (sx, sy) => this.hitAtScreen(sx, sy);
     const handleAt = (sx, sy) => {
-      /* 手柄命中(编辑覆盖层), 返回 {name, kind} */
+      /* 变换手柄命中(编辑覆盖层), 返回 {kind, x, y} */
       if (this.tool !== 'select' || this.runtime) return null;
-      for (const n of Model.s.selected) {
-        const f = Model.getFigure(n);
-        if (!f) continue;
-        const hs = this.handlesOf(f);
-        for (const h of hs) {
-          const [hx, hy] = this.toScreen(h.x, h.y);
-          if (Math.abs(sx - hx) <= 6 && Math.abs(sy - hy) <= 6) return { name: f.name, kind: h.kind };
-        }
+      for (const h of this.transformHandles()) {
+        if (Math.abs(sx - h.x) <= 7 && Math.abs(sy - h.y) <= 7) return h;
       }
       return null;
     };
@@ -100,7 +104,7 @@ const View = {
     cv.addEventListener('pointerdown', e => {
       cv.setPointerCapture(e.pointerId);
       const [sx, sy] = ptr(e);
-      if (e.button === 1 || this.spaceDown) {
+      if (e.button === 1) {
         this.dragging = { mode: 'pan', sx, sy, panX: this.panX, panY: this.panY };
         return;
       }
@@ -108,9 +112,30 @@ const View = {
       if (this.runtime) return; // 播放中不可编辑
       this.guides = [];
 
+      if (this.spaceDown) {
+        /* 空格 + 拖拽选中图形 = 任意角旋转；空白处仍是平移 */
+        const box = this.selectionBounds();
+        let inside = false;
+        if (box) {
+          const [bx0, by0] = this.toScreen(box.x0, box.y1);
+          const [bx1, by1] = this.toScreen(box.x1, box.y0);
+          inside = sx >= bx0 - 8 && sx <= bx1 + 8 && sy >= by0 - 8 && sy <= by1 + 8;
+        }
+        if (Model.s.selected.length && inside) {
+          this.beginRotate(sx, sy);
+          return;
+        }
+        this.dragging = { mode: 'pan', sx, sy, panX: this.panX, panY: this.panY };
+        return;
+      }
+
       if (this.tool === 'select') {
         const h = handleAt(sx, sy);
-        if (h) { Model.pushHistory(); this.dragging = { mode: 'handle', ...h, start: Model.getFigure(h.name) && JSON.parse(JSON.stringify(Model.getFigure(h.name))) }; return; }
+        if (h) {
+          if (h.kind === 'rotate') this.beginRotate(sx, sy);
+          else this.beginScale(h.kind, sx, sy);
+          return;
+        }
         const f = figAt(sx, sy);
         if (f) {
           /* 组件组选择: 单击整组; 双击后(钻取)单击选单个元素 */
@@ -171,9 +196,12 @@ const View = {
       if (!d) {
         const wasHover = this.hover;
         this.hover = figAt(sx, sy);
-        /* 悬停光标反馈: 可选图形 → move */
+        /* 悬停光标反馈: 手柄优先, 其次图形 */
         if (this.tool === 'select' && !this.runtime) {
-          cv.style.cursor = this.hover ? 'move' : 'default';
+          const h = handleAt(sx, sy);
+          if (h) cv.style.cursor = cursorForHandle(h.kind);
+          else if (this.spaceDown) cv.style.cursor = 'grab';
+          else cv.style.cursor = this.hover ? 'move' : 'default';
         }
         if (!!wasHover !== !!this.hover) this.invalidate();
         return;
@@ -220,17 +248,11 @@ const View = {
           Model.scheduleSave();
           Model.emit({ changed: true, redraw: true, dragging: true });
         }
-      } else if (d.mode === 'handle') {
-        let hx = px, hy = py;
-        if (!e.altKey && this.snapEnabled && d.kind !== 'a0' && d.kind !== 'a1') {
-          [hx, hy] = this.snapPoint(px, py, new Set([d.name]));
-        } else {
-          this.clearGuides();
-        }
-        const f = Model.getFigure(d.name);
-        if (f) this.applyHandle(f, d.kind, hx, hy, d.start);
-        Model.scheduleSave();
-        Model.emit({ changed: true, redraw: true, dragging: true });
+      } else if (d.mode === 'scale') {
+        const [fx, fy] = this.toProtoF(sx, sy);
+        this.updateScale(d, fx, fy, e.shiftKey);
+      } else if (d.mode === 'rotate') {
+        this.updateRotate(d, sx, sy, e.shiftKey);
       } else if (d.mode === 'draw') {
         /* 先吸附, 再施加 Shift 约束, 保证约束不会被吸附破坏 */
         if (!e.altKey && this.snapEnabled) [px, py] = this.snapPoint(px, py, new Set());
@@ -275,6 +297,12 @@ const View = {
       const [sx, sy] = ptr(e);
       if (d.mode === 'erase') {
         if (d.names.length) Model.removeFigures(d.names);
+        this.invalidate();
+      } else if (d.mode === 'rotate') {
+        if (Math.abs(d.deg) >= 0.5) {
+          const res = Model.transformSelected({ type: 'rotate', deg: d.deg });
+          if (res && res.warnings && res.warnings.length && this.onTransformNotice) this.onTransformNotice(res.warnings);
+        }
         this.invalidate();
       } else if (d.mode === 'draw') {
         const figs = this.figuresFromDraw(d, e.shiftKey);
@@ -346,11 +374,15 @@ const View = {
       });
       Model.scheduleSave();
       Model.emit({ changed: true, redraw: true });
-    } else if (d.mode === 'handle' && d.start) {
-      const f = Model.getFigure(d.name);
-      if (f) Object.assign(f, JSON.parse(JSON.stringify(d.start)));
+    } else if (d.mode === 'scale' && d.orig) {
+      d.orig.forEach((o, i) => {
+        const f = o && Model.getFigure(d.names[i]);
+        if (!f) return;
+        for (const key of Object.keys(f)) delete f[key];
+        Object.assign(f, JSON.parse(JSON.stringify(o)));
+      });
       Model.scheduleSave();
-      Model.emit({ changed: true, redraw: true });
+      Model.emit({ changed: true, redraw: true, structure: true });
     }
     this.dragging = null;
     if (this.tool === 'select') this.canvas.style.cursor = 'default';
@@ -510,35 +542,86 @@ const View = {
     return [];
   },
 
-  /* ---- 手柄 ---- */
-  handlesOf(f) {
-    const hs = [];
-    switch (f.type) {
-      case 'line': case 'rect':
-        hs.push({ kind: 'p0', x: f.x, y: f.y }, { kind: 'p1', x: f.x2, y: f.y2 }); break;
-      case 'round':
-        hs.push({ kind: 'r', x: f.x + f.r * 0.7071, y: f.y - f.r * 0.7071 }); break;
-      case 'ellipse':
-        hs.push({ kind: 'rx', x: f.x + f.rx, y: f.y }, { kind: 'ry', x: f.x, y: f.y + f.ry }); break;
-      case 'arc':
-        hs.push({ kind: 'rx', x: f.x + f.rx, y: f.y });
-        hs.push({ kind: 'a0', x: f.x + f.rx * Math.cos(protoAngleToCanvas(f.a0)), y: f.y + f.rx * Math.sin(protoAngleToCanvas(f.a0)) });
-        hs.push({ kind: 'a1', x: f.x + f.rx * Math.cos(protoAngleToCanvas(f.a1)), y: f.y + f.rx * Math.sin(protoAngleToCanvas(f.a1)) });
-        break;
-    }
-    return hs;
+  /* ---- 变换手柄 / 缩放 / 旋转 ---- */
+  transformHandles() {
+    const box = this.selectionBounds();
+    if (!box) return [];
+    const [x0, y0] = this.toScreen(box.x0, box.y1); // 屏幕左上
+    const [x1, y1] = this.toScreen(box.x1, box.y0); // 屏幕右下
+    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    const below = y0 < 32;
+    return [
+      { kind: 'nw', x: x0, y: y0 }, { kind: 'n', x: mx, y: y0 }, { kind: 'ne', x: x1, y: y0 },
+      { kind: 'e', x: x1, y: my }, { kind: 'se', x: x1, y: y1 }, { kind: 's', x: mx, y: y1 },
+      { kind: 'sw', x: x0, y: y1 }, { kind: 'w', x: x0, y: my },
+      { kind: 'rotate', x: mx, y: below ? y1 + 26 : y0 - 26, side: below ? 'bottom' : 'top' },
+    ];
   },
-  applyHandle(f, kind, px, py, start) {
-    px = clampC(px); py = clampC(py);
-    switch (kind) {
-      case 'p0': f.x = px; f.y = py; break;
-      case 'p1': f.x2 = px; f.y2 = py; break;
-      case 'r': f.r = clampC(Math.hypot(px - f.x, py - f.y)); break;
-      case 'rx': f.rx = Math.max(2, Math.abs(px - f.x)); break;
-      case 'ry': f.ry = Math.max(2, Math.abs(py - f.y)); break;
-      case 'a0': f.a0 = angleOf(f, px, py); break;
-      case 'a1': f.a1 = angleOf(f, px, py); break;
+  beginScale(kind, sx, sy) {
+    const figs = this.selectedFigures();
+    const box = Transform && Transform.bounds(figs);
+    if (!box) return;
+    this.dragging = {
+      mode: 'scale', kind, box,
+      orig: figs.map(f => JSON.parse(JSON.stringify(f))),
+      names: figs.map(f => f.name),
+      undoPushed: false,
+    };
+  },
+  beginRotate(sx, sy) {
+    const figs = this.selectedFigures();
+    const box = Transform && Transform.bounds(figs);
+    if (!box) return;
+    const [csx, csy] = this.toScreen(box.cx, box.cy);
+    this.dragging = {
+      mode: 'rotate',
+      orig: figs.map(f => JSON.parse(JSON.stringify(f))),
+      names: figs.map(f => f.name),
+      box, deg: 0, preview: null,
+      startAng: Math.atan2(sy - csy, sx - csx),
+    };
+    this.canvas.style.cursor = 'grabbing';
+  },
+  updateScale(d, px, py, shift) {
+    const b = d.box;
+    const k = d.kind;
+    const west = k.includes('w'), east = k.includes('e');
+    const north = k.includes('n'), south = k.includes('s');
+    const bw = Math.max(1, b.x1 - b.x0), bh = Math.max(1, b.y1 - b.y0);
+    let sx = 1, sy = 1;
+    if (west) sx = (b.x1 - px) / bw;
+    else if (east) sx = (px - b.x0) / bw;
+    if (north) sy = (py - b.y0) / bh;
+    else if (south) sy = (b.y1 - py) / bh;
+    if ((west || east) && (north || south) && shift) {
+      const s = Math.abs(sx - 1) >= Math.abs(sy - 1) ? sx : sy;
+      sx = sy = s;
     }
+    sx = Math.max(0.01, Math.min(50, sx));
+    sy = Math.max(0.01, Math.min(50, sy));
+    if (Math.abs(sx - 1) < 1e-4 && Math.abs(sy - 1) < 1e-4) return;
+    const anchor = {
+      x: east ? b.x0 : west ? b.x1 : b.cx,
+      y: south ? b.y1 : north ? b.y0 : b.cy,
+    };
+    const res = Transform.scale(d.orig, sx, sy, anchor);
+    if (!d.undoPushed) { Model.pushHistory(); d.undoPushed = true; }
+    d.names.forEach((n, i) => {
+      const f = Model.getFigure(n), o = res.figs[i];
+      if (!f || !o) return;
+      for (const key of Object.keys(f)) delete f[key];
+      Object.assign(f, o);
+    });
+    Model.scheduleSave();
+    Model.emit({ changed: true, redraw: true, structure: true, dragging: true });
+  },
+  updateRotate(d, sx, sy, shift) {
+    const [csx, csy] = this.toScreen(d.box.cx, d.box.cy);
+    let deg = (Math.atan2(sy - csy, sx - csx) - d.startAng) * 180 / Math.PI;
+    if (shift) deg = Math.round(deg / 15) * 15;
+    d.deg = deg;
+    d.preview = Transform.rotate(d.orig, deg, { center: d.box }).figs;
+    this.invalidate();
   },
 
   figCenter(f) {
@@ -636,9 +719,13 @@ const View = {
     ctx.clip();
 
     const figs = (this.runtime || Model.curFigs()).slice().sort((a, b) => a.layer - b.layer);
+    const rotating = !this.runtime && this.dragging && this.dragging.mode === 'rotate';
+    const fading = rotating ? new Set(Model.s.selected) : null;
     for (const f of figs) {
       if (f.name === this.inlineEditName) continue;
+      if (fading && fading.has(f.name)) ctx.globalAlpha = 0.22;
       this.drawFigure(f);
+      if (fading && fading.has(f.name)) ctx.globalAlpha = 1;
     }
 
     /* 屏幕外区域提示 */
@@ -795,27 +882,77 @@ const View = {
       for (const tmp of previews) this.drawFigure(tmp);
       ctx.globalAlpha = 1;
     }
-    /* 选中: 虚线框 + 手柄 */
-    for (const n of Model.s.selected) {
-      const f = Model.getFigure(n);
-      if (!f) continue;
-      const box = this.figBounds(f);
-      if (box) {
-        const [bx, by] = this.toScreen(box.x0, box.y1);
-        ctx.strokeStyle = 'rgba(255,90,54,0.9)';
-        ctx.setLineDash([5, 4]);
+    /* 旋转预览: 原位图淡出, 变换后的几何高亮显示 */
+    if (d && d.mode === 'rotate' && d.preview) {
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      for (const tmp of d.preview) this.drawFigure(tmp);
+      ctx.globalAlpha = 1;
+      const pb = Transform.bounds(d.preview);
+      if (pb) {
+        const [px0, py0] = this.toScreen(pb.x0, pb.y1);
+        const [px1, py1] = this.toScreen(pb.x1, pb.y0);
+        ctx.strokeStyle = 'rgba(255,90,54,0.95)';
+        ctx.setLineDash([6, 4]);
         ctx.lineWidth = 1;
-        ctx.strokeRect(bx - 4, by - 4, (box.x1 - box.x0) * k + 8, (box.y1 - box.y0) * k + 8);
+        ctx.strokeRect(px0 - 4, py0 - 4, px1 - px0 + 8, py1 - py0 + 8);
         ctx.setLineDash([]);
       }
-      for (const h of this.handlesOf(f)) {
-        const [hx, hy] = this.toScreen(h.x, h.y);
-        ctx.fillStyle = '#FF5A36';
-        ctx.strokeStyle = '#0A101B';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.rect(hx - 4, hy - 4, 8, 8);
-        ctx.fill(); ctx.stroke();
+      const [ccx, ccy] = this.toScreen(d.box.cx, d.box.cy);
+      const label = Math.round(d.deg) + '°';
+      ctx.font = '600 11px "JetBrains Mono", Consolas, monospace';
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = '#FF5A36';
+      ctx.fillRect(ccx - tw / 2 - 7, ccy - 28, tw + 14, 20);
+      ctx.fillStyle = '#0A101B';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, ccx, ccy - 17);
+      ctx.restore();
+    }
+
+    /* 选中: 一个包围盒 + 4 边 / 4 角缩放手柄 + 旋转手柄 */
+    const box = this.selectionBounds();
+    if (box && (!d || d.mode !== 'rotate')) {
+      const [bx, by] = this.toScreen(box.x0, box.y1);
+      const [ex, ey] = this.toScreen(box.x1, box.y0);
+      ctx.strokeStyle = 'rgba(255,90,54,0.9)';
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx - 4, by - 4, ex - bx + 8, ey - by + 8);
+      ctx.setLineDash([]);
+
+      if (!d || d.mode !== 'rotate') {
+        const hs = this.transformHandles();
+        const rot = hs.find(h => h.kind === 'rotate');
+        const anchor = rot && hs.find(h => h.kind === (rot.side === 'bottom' ? 's' : 'n'));
+        if (anchor && rot) {
+          ctx.strokeStyle = 'rgba(255,90,54,0.7)';
+          ctx.beginPath();
+          ctx.moveTo(anchor.x, anchor.y + (rot.side === 'bottom' ? 4 : -4));
+          ctx.lineTo(rot.x, rot.y + (rot.side === 'bottom' ? -6 : 6));
+          ctx.stroke();
+        }
+        for (const h of hs) {
+          if (h.kind === 'rotate') continue;
+          ctx.fillStyle = '#FF5A36';
+          ctx.strokeStyle = '#0A101B';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.rect(h.x - 4, h.y - 4, 8, 8);
+          ctx.fill(); ctx.stroke();
+        }
+        if (rot) {
+          ctx.fillStyle = '#FF5A36';
+          ctx.strokeStyle = '#0A101B';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.arc(rot.x, rot.y, 7, 0, TAU); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#0A101B';
+          ctx.font = 'bold 10px "JetBrains Mono", Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('↻', rot.x, rot.y + 0.5);
+        }
       }
     }
   },
@@ -901,6 +1038,14 @@ const View = {
 };
 
 function clampC(v) { return Math.max(0, Math.min(L.coordMax, Math.round(v))); }
+function cursorForHandle(kind) {
+  if (kind === 'rotate') return 'grab';
+  if (kind === 'nw' || kind === 'se') return 'nwse-resize';
+  if (kind === 'ne' || kind === 'sw') return 'nesw-resize';
+  if (kind === 'n' || kind === 's') return 'ns-resize';
+  if (kind === 'e' || kind === 'w') return 'ew-resize';
+  return 'default';
+}
 function distSeg(px, py, x1, y1, x2, y2) {
   const dx = x2 - x1, dy = y2 - y1;
   const l2 = dx * dx + dy * dy;
@@ -908,11 +1053,6 @@ function distSeg(px, py, x1, y1, x2, y2) {
   let t = ((px - x1) * dx + (py - y1) * dy) / l2;
   t = Math.max(0, Math.min(1, t));
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-}
-function angleOf(f, px, py) {
-  /* 屏幕/协议角换算: 协议角 0°=12点钟顺时针 */
-  const a = (Math.atan2(py - f.y, px - f.x) * 180 / Math.PI + 90 + 360) % 360;
-  return Math.round(a) % 360;
 }
 
 window.View = View;

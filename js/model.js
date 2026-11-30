@@ -445,6 +445,63 @@ const Model = {
     return true;
   },
 
+  /* 以协议几何烘焙旋转/翻转。任意角旋转可能需要拆图，统一在一步撤销内完成。 */
+  transformSelected(op) {
+    const figs = this.curFigs();
+    const selected = this.s.selected.map(n => figs.find(f => f.name === n)).filter(Boolean);
+    if (!selected.length || !window.RMTransform) return { ok: false, warnings: [] };
+    const type = op && op.type;
+    const deg = type === 'rotate' ? Number(op.deg) || 0 : 0;
+    if (type === 'rotate' && Math.abs(deg % 360) < 0.001) return { ok: true, warnings: [], count: selected.length, resultCount: selected.length };
+    const box = window.RMTransform.bounds(selected);
+    if (!box) return { ok: false, warnings: [] };
+
+    const extra = [];
+    const nameFor = () => {
+      const nm = RMU.nextName(figs.concat(extra));
+      extra.push({ name: nm });
+      return nm;
+    };
+    const opts = { center: box, nameFor, groupFor: () => this.nextGroupId() };
+    const replacements = new Map();
+    const warnings = new Set();
+
+    if (type === 'rotate') {
+      for (const f of selected) {
+        const r = window.RMTransform.rotate([f], deg, opts);
+        r.warnings.forEach(w => warnings.add(w));
+        replacements.set(f.name, r.figs);
+      }
+    } else if (type === 'flip') {
+      const r = window.RMTransform.flip(selected, op.axis === 'v' ? 'v' : 'h');
+      r.warnings.forEach(w => warnings.add(w));
+      const byName = new Map(r.figs.map(f => [f.name, f]));
+      for (const f of selected) {
+        const one = byName.get(f.name);
+        replacements.set(f.name, one ? [one] : []);
+      }
+    } else {
+      return { ok: false, warnings: [] };
+    }
+
+    this.pushHistory();
+    const next = [];
+    for (const f of figs) {
+      const rep = replacements.get(f.name);
+      if (rep) next.push(...rep);
+      else next.push(f);
+    }
+    this.s.project.frames[this.s.project.cur] = next;
+    this.s.selected = [];
+    for (const f of selected) {
+      const rep = replacements.get(f.name) || [];
+      for (const p of rep) this.s.selected.push(p.name);
+    }
+    this.scheduleSave();
+    this.emit({ changed: true, redraw: true, selection: true, structure: true });
+    return { ok: true, warnings: [...warnings], count: selected.length, resultCount: this.s.selected.length };
+  },
+
   getFigure(name) { return this.curFigs().find(f => f.name === name); },
 
   /* ---- 选择 ---- */

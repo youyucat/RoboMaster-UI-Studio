@@ -3,7 +3,7 @@
 **RoboMaster 裁判系统 0x0301 UI 设计器 + 客户端仿真器。**  
 在浏览器里画出客户端 UI，按真实协议校验、播放、导出 C；也把别人的 C 工程 / ELF 固件导进来，按真实 0x0301 帧跑起来。
 
-[在线使用](https://youyucat.github.io/RoboMaster-UI-Studio/) · [详细图文教程](docs/post/RoboMaster-UI-Studio-%E4%BB%8B%E7%BB%8D%E5%B8%96.md) · [论坛帖子 DOCX](docs/post/RoboMaster-UI-Studio-%E4%BB%8B%E7%BB%8D%E5%B8%96.docx) · [测试报告](docs/TEST_REPORT.md)
+[在线使用](https://youyucat.github.io/RoboMaster-UI-Studio/) · [详细图文教程](docs/post/RoboMaster-UI-Studio-%E4%BB%8B%E7%BB%8D%E5%B8%96.md) · [论坛帖子](https://bbs.robomaster.com/article/2290091?source=8) · [测试报告](docs/TEST_REPORT.md)
 
 > 这是免费开源的社区工具。如果它帮你少调了一晚上串口，欢迎去 [GitHub 仓库](https://github.com/youyucat/RoboMaster-UI-Studio) 点一个免费的小星星。
 
@@ -17,7 +17,8 @@
 
 - 1920×1080、原点左下、Y 向上、圆弧 0°=12 点钟顺时针的真实客户端坐标系
 - 8 种协议图形 + 三角/菱形/五边/六边/星形/箭头/圆角/自由画笔
-- 拖拽绘制、手柄编辑、吸附/对齐辅助线、多选、框选、撤销重做、方向键微调
+- 拖拽绘制、8 向缩放手柄（4 边 + 4 角）、旋转手柄、任意角旋转与水平/垂直翻转、吸附/对齐辅助线、多选、框选、撤销重做、方向键微调
+- 选中后拖角自由改宽高（`Shift` 等比）、拖边单向缩放；`Space`+拖拽任意旋转（`Shift` 15° 吸附）；右键 ±90°/180°/45°/翻转；左栏有左转/右转/水平翻/垂直翻按钮
 - 0~9 图层，拖拽改层，`Ctrl+点击` 逐个加减，`Shift+点击` 连续范围
 - 工程级动态信号：正弦/三角/锯齿/方波/步进 + 文本/颜色/几何属性绑定
 - 44 个按功能分类的比赛组件，支持工程内组件库与分类分享
@@ -380,7 +381,7 @@ name[3] | operate(3) | type(3) | layer(4) | color(4) | a(9) | b(9)
 
 ## 测试与质量
 
-- Node 回归 **31/31**：拆包/文本包、CRC、逐字节流、动态、`.rmui`、兵种、C 导入、ELF/DWARF、录制、时间线、三后端
+- Node 回归 **35/35**：拆包/文本包、CRC、逐字节流、动态、`.rmui`、兵种、C 导入、ELF/DWARF、录制、时间线、三后端、缩放/旋转/翻转
 - Playwright Chromium E2E：模板 26 图、混合/payload/native C、manifest
 - GCC：三模式 × 三后端 `-Wall -Wextra -Werror` 全部通过
 - 浏览器回归：绘制、多选、图层拖拽、F2、动态播放、C 编辑器、串口自检、虚拟串口、RoboGrinder 34 图/7 状态、ELF 20 图、PNG/SVG、PWA
@@ -399,6 +400,7 @@ npm run test:e2e
 - 自动演示/时间线不是执行固件逻辑
 - 真实 Web Serial 硬件长时联调、官方客户端实机 add/update/remove 仍需验证
 - 颜色以客户端实际渲染为准；`Main` 由己方颜色决定
+- 0x0301 没有全局角度字段：矩形任意角旋转会烘焙为 4 条线，椭圆/椭圆弧任意角用折线近似，字符/数字只移动锚点、字形保持正向
 - 公共组件库当前为空，等待社区提交
 
 详见 [docs/TEST_REPORT.md](docs/TEST_REPORT.md)、[docs/ELF_IMPORT.md](docs/ELF_IMPORT.md)、[docs/VIRTUAL_SERIAL.md](docs/VIRTUAL_SERIAL.md)。
@@ -412,6 +414,7 @@ js/protocol.js          位域打包 / CRC / 帧生成 / .rmui
 js/codegen.js           C 代码生成（v0.0.1）
 js/model.js             工程状态 / 撤销 / 自动保存 / 校验
 js/view.js              仿真画布与编辑交互
+js/transform.js         缩放/旋转/翻转与协议几何烘焙
 js/presets.js           44 个预设组件
 js/projects.js          多工程存储
 js/cimport.js           C 反向导入

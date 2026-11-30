@@ -7,6 +7,7 @@ const assert = require('assert');
 global.window = global.window || {};
 
 require('../js/protocol.js');
+require('../js/transform.js');
 require('../js/dynamic.js');
 require('../js/presets.js');
 require('../js/shared.js');
@@ -639,6 +640,49 @@ test('shared: 组件分类写入/读取与非法分类回退', () => {
     { type: 'round', x: 10, y: 10, r: 4, width: 2, color: 'green', layer: 0 },
   ], {});
   assert.strictEqual(fallback.category, '趣味组件');
+});
+
+test('transform: 90° 旋转矩形保持矩形并交换宽高', () => {
+  const T = window.RMTransform;
+  const f = { name: 'R01', type: 'rect', x: 100, y: 100, x2: 200, y2: 150, width: 2, color: 'yellow', layer: 0 };
+  const r = T.rotate([f], 90);
+  assert.strictEqual(r.figs.length, 1);
+  assert.strictEqual(r.figs[0].type, 'rect');
+  assert.strictEqual(r.figs[0].x2 - r.figs[0].x, 50);
+  assert.strictEqual(r.figs[0].y2 - r.figs[0].y, 100);
+  assert.deepStrictEqual([f.x, f.y, f.x2, f.y2], [100, 100, 200, 150]);
+});
+
+test('transform: 矩形任意角旋转烘焙为 4 条同组线', () => {
+  const T = window.RMTransform;
+  const f = { name: 'R01', type: 'rect', x: 100, y: 100, x2: 200, y2: 150, width: 2, color: 'yellow', layer: 0 };
+  const names = ['A01', 'A02', 'A03', 'A04'];
+  const r = T.rotate([f], 45, { nameFor: () => names.shift() });
+  assert.strictEqual(r.figs.length, 4);
+  assert.ok(r.figs.every(x => x.type === 'line'));
+  assert.strictEqual(new Set(r.figs.map(x => x._group)).size, 1);
+  assert.ok(r.warnings.some(w => w.includes('4 条线')));
+});
+
+test('transform: 非等比缩放正圆变椭圆', () => {
+  const T = window.RMTransform;
+  const f = { name: 'C01', type: 'round', x: 100, y: 100, r: 20, width: 2, color: 'green', layer: 0 };
+  const r = T.scale([f], 2, 1, { x: 0, y: 0 });
+  assert.strictEqual(r.figs[0].type, 'ellipse');
+  assert.strictEqual(r.figs[0].rx, 40);
+  assert.strictEqual(r.figs[0].ry, 20);
+});
+
+test('transform: 翻转圆弧角度与文字告警', () => {
+  const T = window.RMTransform;
+  const a = { name: 'A01', type: 'arc', x: 100, y: 100, rx: 30, ry: 30, a0: 0, a1: 90, width: 2, color: 'cyan', layer: 0 };
+  const r = T.flip([a], 'h');
+  assert.strictEqual(r.figs[0].a0, 270);
+  assert.strictEqual(r.figs[0].a1, 0);
+  const t = { name: 'T01', type: 'text', x: 10, y: 20, fontSize: 20, text: 'HEAT', width: 2, color: 'white', layer: 0 };
+  const r2 = T.rotate([t], 90);
+  assert.ok(r2.warnings.some(w => w.includes('字符')));
+  assert.strictEqual(r2.figs[0].type, 'text');
 });
 
 test('bin: 导出帧数与串口帧一致', () => {

@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130dv">
+<link rel="stylesheet" href="css/style.css?v=20261130dz">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -108,7 +108,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   <label class="bg-opacity" title="背景透明度"><input type="range" id="bgOpacity" min="10" max="95" value="45"></label>
   <button class="tool-action" id="btnBgFile" title="替换背景截图">换背景</button>
   <input type="file" id="bgFile" accept="image/*" hidden>
-  <span class="actionbar-hint">空格平移 · 滚轮缩放 · Ctrl/Shift 多选</span>
+  <span class="actionbar-hint">空格+拖拽旋转 · 空白平移 · 滚轮缩放 · Ctrl/Shift 多选</span>
   <input type="file" id="fileOpen" accept=".json,.rmui,.c,.h,.elf,.axf,.out" multiple hidden>
   <input type="file" id="componentFile" accept=".json,.rmuic,.rmuic.json,.c,.h,.elf,.axf,.out" multiple hidden>
 </div>
@@ -157,12 +157,22 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
         </div>
       </div>
       <div class="draw-section">
+        <div class="draw-section-title">变换</div>
+        <div class="tool-grid transform-grid" id="transformGrid" role="toolbar" aria-label="变换">
+          <button class="tool-btn" data-transform="rotate-left" title="逆时针旋转 90°"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 6.2A5.4 5.4 0 1 1 2.6 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M3.3 2.8V6.4H6.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>左转</span></button>
+          <button class="tool-btn" data-transform="rotate-right" title="顺时针旋转 90°"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 6.2A5.4 5.4 0 1 0 13.4 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12.7 2.8V6.4H9.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>右转</span></button>
+          <button class="tool-btn" data-transform="flip-h" title="水平翻转（左右镜像）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5V14.5" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 2"/><path d="M6 4L2 8L6 12M10 4L14 8L10 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>水平翻</span></button>
+          <button class="tool-btn" data-transform="flip-v" title="垂直翻转（上下镜像）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8H14.5" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 2"/><path d="M4 6L8 2L12 6M4 10L8 14L12 10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>垂直翻</span></button>
+        </div>
+      </div>
+      <div class="draw-section">
         <div class="draw-section-title">颜色</div>
         <div class="draw-colors" id="drawColors"></div>
         <label class="draw-width"><span>线宽</span><input type="range" id="drawWidth" min="1" max="30" value="3"><b id="drawWidthVal">3</b></label>
       </div>
       <div class="draw-help">
         <p>拖拽画布绘制；<kbd>Shift</kbd> 约束水平/垂直/正方形，<kbd>Alt</kbd> 临时关闭吸附。</p>
+        <p>选中后用 8 个手柄缩放；<kbd>空格</kbd>+拖拽任意旋转（<kbd>Shift</kbd> 吸附 15°）。</p>
         <p>方向键微调，<kbd>Del</kbd> 删除，<kbd>Ctrl+Z</kbd> 撤销。</p>
       </div>
     </section>
@@ -580,19 +590,20 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130dv"></script>
-<script src="js/dynamic.js?v=20261130dv"></script>
-<script src="js/codegen.js?v=20261130dv"></script>
-<script src="js/projects.js?v=20261130dv"></script>
-<script src="js/model.js?v=20261130dv"></script>
-<script src="js/view.js?v=20261130dv"></script>
-<script src="js/presets.js?v=20261130dv"></script>
-<script src="js/shared.js?v=20261130dv"></script>
-<script src="js/clogic.js?v=20261130dv"></script>
-<script src="js/cimport.js?v=20261130dv"></script>
-<script src="js/main.js?v=20261130dv"></script>
-<script src="js/serial.js?v=20261130dv"></script>
-<script src="js/elf.js?v=20261130dv"></script>
-<script src="js/elfdwarf.js?v=20261130dv"></script>
+<script src="js/protocol.js?v=20261130dz"></script>
+<script src="js/transform.js?v=20261130dz"></script>
+<script src="js/dynamic.js?v=20261130dz"></script>
+<script src="js/codegen.js?v=20261130dz"></script>
+<script src="js/projects.js?v=20261130dz"></script>
+<script src="js/model.js?v=20261130dz"></script>
+<script src="js/view.js?v=20261130dz"></script>
+<script src="js/presets.js?v=20261130dz"></script>
+<script src="js/shared.js?v=20261130dz"></script>
+<script src="js/clogic.js?v=20261130dz"></script>
+<script src="js/cimport.js?v=20261130dz"></script>
+<script src="js/main.js?v=20261130dz"></script>
+<script src="js/serial.js?v=20261130dz"></script>
+<script src="js/elf.js?v=20261130dz"></script>
+<script src="js/elfdwarf.js?v=20261130dz"></script>
 </body>
 </html>

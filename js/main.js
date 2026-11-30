@@ -77,6 +77,7 @@ $$('.modal-backdrop').forEach(m => m.addEventListener('mousedown', e => {
 /* ============ 启动 ============ */
 Model.loadSaved();
 View.init($('#cvMain'));
+View.onTransformNotice = msgs => { if (msgs && msgs.length) toast(msgs[0], 'warn'); };
 $('#cvMain').addEventListener('pointerdown', () => {
   if (Runner.playing) toast('播放中不能编辑，先点“停止”', 'info');
 }, true);
@@ -1340,6 +1341,26 @@ function setTool(t) {
   View.setTool(t);
   renderTools();
 }
+
+/* ============ 选中变换: 旋转 / 翻转 ============ */
+function transformSelection(op, label) {
+  if (!Model.s.selected.length) { toast('先选中一个图形或组件', 'info'); return; }
+  const res = Model.transformSelected(op);
+  if (!res || !res.ok) return;
+  if (res.warnings && res.warnings.length) toast(res.warnings[0], 'warn');
+  else toast(`${label} · ${res.count} 个图形`, 'info');
+}
+function renderTransformButtons() {
+  const on = Model.s.selected.length > 0;
+  $$('#transformGrid [data-transform]').forEach(b => { b.disabled = !on; });
+}
+$$('#transformGrid [data-transform]').forEach(b => b.addEventListener('click', () => {
+  const kind = b.dataset.transform;
+  if (kind === 'rotate-left') transformSelection({ type: 'rotate', deg: -90 }, '逆时针旋转 90°');
+  else if (kind === 'rotate-right') transformSelection({ type: 'rotate', deg: 90 }, '顺时针旋转 90°');
+  else if (kind === 'flip-h') transformSelection({ type: 'flip', axis: 'h' }, '水平翻转');
+  else if (kind === 'flip-v') transformSelection({ type: 'flip', axis: 'v' }, '垂直翻转');
+}));
 function renderDrawColors() {
   const box = $('#drawColors');
   if (!box) return;
@@ -2153,6 +2174,7 @@ Model.on(ev => {
   if (ev.project) { renderProjects(); renderMeta(); }
   if (ev.project || ev.structure || ev.frame) renderProjects();
   renderHistoryButtons();
+  renderTransformButtons();
 });
 function syncPropValues() {
   /* 拖拽中: 不打断输入焦点, 仅刷新校验计数 */
@@ -2597,6 +2619,13 @@ $('#cvMain').addEventListener('contextmenu', e => {
     items.push(
       { label: '复制副本', kbd: 'D', action: () => Model.duplicateSelected() },
       { label: '复制', kbd: 'Ctrl+C', action: () => Model.copySelected() },
+      '-',
+      { label: '逆时针旋转 90°', action: () => transformSelection({ type: 'rotate', deg: -90 }, '逆时针旋转 90°') },
+      { label: '顺时针旋转 90°', action: () => transformSelection({ type: 'rotate', deg: 90 }, '顺时针旋转 90°') },
+      { label: '旋转 180°', action: () => transformSelection({ type: 'rotate', deg: 180 }, '旋转 180°') },
+      { label: '顺时针旋转 45°', action: () => transformSelection({ type: 'rotate', deg: 45 }, '顺时针旋转 45°') },
+      { label: '水平翻转', action: () => transformSelection({ type: 'flip', axis: 'h' }, '水平翻转') },
+      { label: '垂直翻转', action: () => transformSelection({ type: 'flip', axis: 'v' }, '垂直翻转') },
     );
     const units = selectedUnits();
     if (units.length >= 2) {
@@ -3122,11 +3151,15 @@ From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像�
 <h3>C 代码反向导入 / 工程组件库</h3>
 <p>C 工程导入可多选 <span class="mono-x">.c / .h</span>（头文件提供宏）。自动识别本工具 <span class="mono-x">rm_ui.c</span>、南航 RM_UI_Generator 指针+宏+strcpy 格式、<span class="mono-x">referee_ui_*_draw(...)</span> 调用风格、指定初始化结构体和原始 0x0301 字节数组；导入后工程树会出现「C 状态」，从 C 的 app.spin_mode / friction_on / loader_on / load_mode / fire_tier / auto_aim 等字段选择真实模式，画布按 C 映射立即切换；也可在「动态逻辑」里看到对应信号。组件库「导入组件」也支持 C 文件，解析后选择分类保存到当前工程。「分享组件」直接保存到当前工程组件库（含「战队预设」分类），随工程 .json 保存，不需要 GitHub；如要发给队友，再用「保存并下载」或「保存并复制」。</p>
 <p>C 代码默认「混合」模式：<span class="mono-x">init()</span> 发送全部对象；<span class="mono-x">update()</span> 只检查整数/浮点和已启用动态绑定的图形/文字，变化才发包。未绑定的静态标签和图形只发一次，例如 POWER: 常驻、35 动态刷新。注意前缀和数值要画成两个对象（文字 + 整数/浮点），协议不支持替换同一个字符串的局部内容。</p>
+<h3>选择、缩放与旋转</h3>
+<p>选中图形或组件后，包围盒显示 <b>4 条边 + 4 个角</b>共 8 个缩放手柄；拖角默认自由改宽高，按住 <kbd>Shift</kbd> 锁定比例。拖顶部的圆形手柄可旋转，<kbd>Shift</kbd> 吸附 15°。</p>
+<p><kbd>Space</kbd>+拖拽选中图形可任意角旋转；在空白处 <kbd>Space</kbd>+拖拽仍是平移。右键菜单提供 ±90°、180°、45°、水平/垂直翻转；绘制左栏也有左转 / 右转 / 水平翻 / 垂直翻按钮。</p>
+<p>0x0301 没有全局旋转/缩放字段，变换会烘焙到协议几何：直线端点、圆弧角度精确变换；矩形转到 90° 的整数倍仍是矩形，任意角会拆成 4 条线；正圆非等比缩放会转成椭圆；椭圆/椭圆弧任意角旋转用折线近似。字符/数字没有字形角度，旋转/翻转时只移动锚点并保持文字正向，界面会提示。</p>
 <h3>快捷键</h3>
 <p><kbd>V</kbd> 选择 <kbd>L</kbd> 直线 <kbd>R</kbd> 矩形 <kbd>C</kbd> 圆 <kbd>E</kbd> 椭圆 <kbd>A</kbd> 弧 <kbd>T</kbd> 字符 <kbd>I</kbd> 整数 <kbd>F</kbd> 浮点 ·
 <kbd>Del</kbd> 删除 · <kbd>Ctrl+Z/Y</kbd> 撤销重做 · <kbd>Ctrl+C/V/D</kbd> 复制/粘贴/副本 · 方向键微调(Shift×10) ·
-<kbd>Space</kbd>+拖拽平移 · 滚轮缩放 · <kbd>G</kbd> 吸附 · <kbd>P</kbd> 播放 · <kbd>Esc</kbd> 停止 · <kbd>F1</kbd> 帮助</p>
-<p>多选后右键可对齐/等距；拖动/绘制时按住 <kbd>Alt</kbd> 临时关闭吸附，<kbd>Shift</kbd> 约束水平/垂直/正方形。</p>
+<kbd>Space</kbd>+拖拽选中图形旋转；空白处平移 · 滚轮缩放 · <kbd>G</kbd> 吸附 · <kbd>P</kbd> 播放 · <kbd>Esc</kbd> 停止 · <kbd>F1</kbd> 帮助</p>
+<p>多选后右键可对齐/等距；拖动/绘制时按住 <kbd>Alt</kbd> 临时关闭吸附，<kbd>Shift</kbd> 约束水平/垂直/正方形。角点缩放按 <kbd>Shift</kbd> 锁定比例，旋转按 <kbd>Shift</kbd> 吸附 15°。</p>
 <h3>2027 赛季 · 自定义客户端</h3>
 <p>自定义客户端(Protobuf v3 + MQTT, 图传 UDP:3334 HEVC 60fps 1080p)没有 UI 绘制消息 —
 客户端界面由战队自行渲染; 机器人侧 UI 仍走裁判系统串口 0x0301。本仿真器的导出物
@@ -3139,6 +3172,7 @@ renderHistoryButtons();
 renderProjects();
 renderFrameTabs();
 renderTools();
+renderTransformButtons();
 initDrawControls();
 renderPresets();
 if (RMU.loadSharedComponents) {

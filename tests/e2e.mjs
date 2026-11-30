@@ -63,13 +63,39 @@ try {
       native: native.ok && native.files['rm_ui.h'].includes('RM_UI_BACKEND 2'),
       hasPort: !!mixed.files['rm_ui_port.h'],
       manifest: !!document.querySelector('link[rel="manifest"]'),
+      transform: (() => {
+        const f = window.Model.curFigs().find(x => x.type === 'rect');
+        if (!f) return null;
+        window.Model.select([f.name]);
+        const before = { w: Math.abs(f.x2 - f.x), h: Math.abs(f.y2 - f.y) };
+        const res = window.Model.transformSelected({ type: 'rotate', deg: 90 });
+        const after = window.Model.getFigure(f.name);
+        const afterW = Math.abs(after.x2 - after.x), afterH = Math.abs(after.y2 - after.y);
+        const box = window.View.selectionBounds();
+        const d = {
+          mode: 'scale', kind: 'ne', box,
+          orig: [JSON.parse(JSON.stringify(after))], names: [after.name], undoPushed: false,
+        };
+        window.View.updateScale(d, box.x1 + 50, box.y1 + 50, false);
+        const scaled = window.Model.getFigure(f.name);
+        return {
+          ok: res.ok,
+          handles: window.View.transformHandles().length,
+          type: after && after.type,
+          swapped: Math.abs(afterW - before.h) < 2 && Math.abs(afterH - before.w) < 2,
+          scaled: !!scaled && Math.abs(scaled.x2 - scaled.x) > afterW && Math.abs(scaled.y2 - scaled.y) > afterH,
+        };
+      })(),
     };
   });
   if (info.figs < 10) throw new Error('template did not create figures');
   if (!info.mixed || !info.payload || !info.native) throw new Error('C generation failed');
   if (!info.hasPort) throw new Error('missing rm_ui_port.h');
+  if (!info.transform || !info.transform.ok || info.transform.type !== 'rect' || info.transform.handles !== 9 || !info.transform.swapped || !info.transform.scaled) {
+    throw new Error('transform handles/rotation/scale failed: ' + JSON.stringify(info.transform));
+  }
   if (errors.length) throw new Error('page errors: ' + errors.join(' | '));
-  console.log(`PASS e2e: template ${info.figs} figs · mixed/payload/native C · manifest=${info.manifest}`);
+  console.log(`PASS e2e: template ${info.figs} figs · mixed/payload/native C · transform=${info.transform.handles} handles · manifest=${info.manifest}`);
 } finally {
   if (browser) await browser.close();
   await new Promise(resolve => server.close(resolve));
