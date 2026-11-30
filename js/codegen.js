@@ -164,9 +164,10 @@ function validateProject(project, mode) {
     };
     const allBytes = measure(figs);
     const dynBytes = mode === 'mixed' ? measure(figs.filter(isRuntimeDynamic)) : allBytes;
-    if (dynBytes * L.fps > L.bytesPerSec) {
+    const budget = RMU.bytesPerSecFor(project.robotId || 1);
+    if (dynBytes * L.fps > budget) {
       const scope = mode === 'mixed' ? '动态对象' : '本帧';
-      addDiag(diags, 'warn', `${scope}约 ${dynBytes}B, 30Hz 需 ${dynBytes * L.fps}B/s, 超过 ${L.bytesPerSec}B/s 预算${mode === 'mixed' ? '; 静态对象只在 init 发送' : ''}`, where);
+      addDiag(diags, 'warn', `${scope}约 ${dynBytes}B, 30Hz 需 ${dynBytes * L.fps}B/s, 超过 ${budget}B/s 预算${mode === 'mixed' ? '; 静态对象只在 init 发送' : ''}`, where);
     }
   }
   return diags;
@@ -597,6 +598,7 @@ function emitReadme(project, frames, mode, diagnostics) {
   const errors = diagnostics.filter(d => d.level === 'error').length;
   const warns = diagnostics.length - errors;
   const out = [];
+  const budget = RMU.bytesPerSecFor(project.robotId || 1);
   out.push('# RM-JIT-UI 生成代码说明');
   out.push('');
   out.push(`- 模式: **${modeLabel(mode)}**`);
@@ -666,7 +668,7 @@ function emitReadme(project, frames, mode, diagnostics) {
   out.push('');
   out.push('## 注意');
   out.push('- 每包 ≤7 图；1/2/5/7 会按协议补齐，空位 operate=0。');
-  out.push('- 全局 ≤30Hz；本工具已按 `3720B/s` 预算给出警告，运行期仍需自行限速。');
+  out.push(`- 全局 ≤30Hz；当前兵种预算 ${budget}B/s（哨兵/雷达 5120，其余 3720），运行期仍需自行限速。`);
   out.push('- 文本仅 ASCII，最长 30 字节；`rm_ui_text_set` 会安全截断。');
   out.push('- 位域结构依赖小端编译器；`rm_ui_figure_t` 必须为 15 字节（头文件有编译期检查）。');
   out.push('- 静态模式 `update` 重发整帧；动态/混合模式使用 `memcmp` 只发变化对象；混合模式只扫描动态组。');

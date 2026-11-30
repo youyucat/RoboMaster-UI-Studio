@@ -129,6 +129,11 @@ test('model: 不区分红蓝方, 仅保留兵种编号', () => {
   assert.ok(RMU.ROBOT_IDS.every(r => !/红方|蓝方|英雄|工程/.test(r.label)));
   assert.strictEqual(p.robotSeason, 2027);
   assert.strictEqual(RMU.MAIN_RGB, '#FF4546');
+  assert.strictEqual(RMU.bytesPerSecFor(1), 3720);
+  assert.strictEqual(RMU.bytesPerSecFor(3), 3720);
+  assert.strictEqual(RMU.bytesPerSecFor(7), 5120);
+  assert.strictEqual(RMU.bytesPerSecFor(9), 5120);
+  assert.strictEqual(RMU.bytesPerSecFor(107), 5120);
 });
 
 test('dynamic: 五种波形均有中文说明', () => {

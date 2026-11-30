@@ -661,16 +661,50 @@ function renderCredit() {
     }
   }
 }
-function renderMeta() {
-  const sel = $('#robotId');
-  if (!sel.options.length) {
-    for (const r of RMU.ROBOT_IDS) {
-      const o = document.createElement('option');
-      o.value = r.id; o.textContent = `${r.id} · ${r.label}`;
-      sel.appendChild(o);
-    }
+function robotTypeOf(id) {
+  return RMU.ROBOT_IDS.find(r => r.id === id) || RMU.ROBOT_IDS[0];
+}
+function ensureRobotMenu() {
+  const menu = $('#robotIdMenu');
+  if (!menu || menu.children.length) return menu;
+  for (const r of RMU.ROBOT_IDS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'robot-id-option';
+    b.dataset.id = String(r.id);
+    b.setAttribute('role', 'option');
+    b.textContent = `${r.id} · ${r.label}`;
+    b.addEventListener('click', () => { Model.setRobotId(r.id); closeRobotMenu(true); });
+    menu.appendChild(b);
   }
-  sel.value = Model.s.project.robotId;
+  return menu;
+}
+function renderRobotPicker() {
+  const menu = ensureRobotMenu();
+  const t = robotTypeOf(Model.s.project.robotId);
+  const label = $('#robotIdLabel');
+  if (label) label.textContent = `${t.id} · ${t.label}`;
+  if (menu) for (const b of menu.children) b.setAttribute('aria-selected', String(Number(b.dataset.id) === t.id));
+}
+function openRobotMenu(focusSelected) {
+  const menu = $('#robotIdMenu'), btn = $('#robotIdBtn');
+  if (!menu || !btn) return;
+  menu.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  if (focusSelected) {
+    const selected = menu.querySelector('[aria-selected="true"]') || menu.firstElementChild;
+    if (selected) selected.focus();
+  }
+}
+function closeRobotMenu(refocus) {
+  const menu = $('#robotIdMenu'), btn = $('#robotIdBtn');
+  if (!menu || !btn) return;
+  menu.hidden = true;
+  btn.setAttribute('aria-expanded', 'false');
+  if (refocus) btn.focus();
+}
+function renderMeta() {
+  renderRobotPicker();
   renderCredit();
 }
 function openCreditModal() {
@@ -917,8 +951,27 @@ $('#componentFile')?.addEventListener('change', e => {
   e.target.value = '';
 });
 
-$('#robotId').addEventListener('change', e => {
-  Model.setRobotId(+e.target.value);
+$('#robotIdBtn')?.addEventListener('click', e => {
+  e.stopPropagation();
+  const menu = $('#robotIdMenu');
+  if (menu && menu.hidden) openRobotMenu(true); else closeRobotMenu();
+});
+$('#robotIdBtn')?.addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    openRobotMenu(true);
+  } else if (e.key === 'Escape') closeRobotMenu();
+});
+$('#robotIdMenu')?.addEventListener('keydown', e => {
+  const opts = [...document.querySelectorAll('#robotIdMenu .robot-id-option')];
+  const i = opts.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown') { e.preventDefault(); (opts[i + 1] || opts[0]).focus(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); (opts[i - 1] || opts[opts.length - 1]).focus(); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeRobotMenu(true); }
+  else if (e.key === 'Tab') closeRobotMenu();
+});
+document.addEventListener('click', e => {
+  if (!e.target.closest('#robotPicker')) closeRobotMenu();
 });
 
 /* ============ 工具 ============ */
@@ -1674,7 +1727,7 @@ function renderStats() {
   $('#stPkt').textContent = s.packets;
   $('#stBytes').textContent = s.bytes + ' B';
   $('#stBytes').title = '9B 帧头 + 6B 内容头 + 图形/文本 payload（与 .bin 导出一致）';
-  $('#stBudget').textContent = '30Hz / 3720B·s';
+  $('#stBudget').textContent = '30Hz / ' + RMU.bytesPerSecFor(Model.s.project.robotId) + 'B·s';
   $('#protoStat').textContent = `${Model.cur()} · ${Model.frames().length} 帧`;
 }
 

@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130bp">
+<link rel="stylesheet" href="css/style.css?v=20261130br">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -46,7 +46,13 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   </nav>
 
   <div class="menubar-right">
-    <select id="robotId" class="select" aria-label="机器人兵种" title="2027 兵种：重装 / 步兵 / 空中 / 哨兵 / 飞镖 / 雷达"></select>
+    <div class="robot-picker" id="robotPicker">
+      <button type="button" class="select robot-picker-btn" id="robotIdBtn" aria-haspopup="listbox" aria-expanded="false" aria-label="机器人兵种" title="2027 兵种：重装 / 步兵 / 空中 / 哨兵 / 飞镖 / 雷达">
+        <span id="robotIdLabel">1 · 重装</span>
+        <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5 L6 7.5 L9 4.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div class="robot-id-menu" id="robotIdMenu" role="listbox" aria-label="机器人兵种" hidden></div>
+    </div>
     <button class="btn btn-primary" id="btnPlay" title="动态仿真: 组件跟随模拟信号联动 (P)">
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1.5 L10.5 6 L2 10.5 Z" fill="currentColor"/></svg>
       播放
@@ -455,15 +461,15 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130bp"></script>
-<script src="js/dynamic.js?v=20261130bp"></script>
-<script src="js/codegen.js?v=20261130bp"></script>
-<script src="js/projects.js?v=20261130bp"></script>
-<script src="js/model.js?v=20261130bp"></script>
-<script src="js/view.js?v=20261130bp"></script>
-<script src="js/presets.js?v=20261130bp"></script>
-<script src="js/shared.js?v=20261130bp"></script>
-<script src="js/main.js?v=20261130bp"></script>
-<script src="js/serial.js?v=20261130bp"></script>
+<script src="js/protocol.js?v=20261130br"></script>
+<script src="js/dynamic.js?v=20261130br"></script>
+<script src="js/codegen.js?v=20261130br"></script>
+<script src="js/projects.js?v=20261130br"></script>
+<script src="js/model.js?v=20261130br"></script>
+<script src="js/view.js?v=20261130br"></script>
+<script src="js/presets.js?v=20261130br"></script>
+<script src="js/shared.js?v=20261130br"></script>
+<script src="js/main.js?v=20261130br"></script>
+<script src="js/serial.js?v=20261130br"></script>
 </body>
 </html>

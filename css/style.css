@@ -1615,3 +1615,50 @@ kbd {
   font-size: 10.5px;
   line-height: 1.6;
 }
+
+/* 机器人兵种选择：自制下拉，避免原生 select 弹出层错位 */
+.robot-picker { position: relative; flex: none; }
+.robot-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 94px;
+  font: inherit;
+  font-size: 12px;
+}
+.robot-picker-btn svg { flex: none; color: var(--text-low); }
+.robot-picker-btn[aria-expanded="true"] { border-color: var(--accent); }
+.robot-id-menu {
+  position: absolute;
+  top: 31px;
+  left: 0;
+  z-index: 120;
+  min-width: 100%;
+  width: max-content;
+  max-height: min(320px, 60vh);
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow-pop, 0 8px 24px rgba(0,0,0,0.35));
+}
+.robot-id-option {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: none;
+  color: var(--text-hi);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.robot-id-option:hover,
+.robot-id-option:focus-visible { background: var(--bg-hover); outline: none; }
+.robot-id-option[aria-selected="true"] { background: var(--accent); color: #fff; }

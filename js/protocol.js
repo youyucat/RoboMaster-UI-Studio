@@ -1,10 +1,10 @@
 /* ============================================================
  * RM-JIT-UI / protocol.js —— 裁判系统客户端 UI 绘制协议核心
  *
- * 依据《RoboMaster 高校系列赛通信协议》(2026 V2.0.0 / 串口协议附录 V1.9)
+ * 依据《RoboMaster 2027 机甲大师高校系列赛通信协议 V1.0.0》(2026-10-29)
  * 与南航 RM-UI-Designer 生成模板交叉验证:
  *  - cmd 0x0301 机器人交互数据: content_id(2)+sender_id(2)+receiver_id(2)+payload(≤112B)
- *    整包 ≤127B, 30Hz 上限, 3720 B/s 预算(雷达/哨兵 5120)
+ *    整包 ≤127B, 30Hz 上限, 3720 B/s 预算(哨兵/雷达 5120)
  *  - 子内容 ID: 0x0100 删除 / 0x0101 单图 15B / 0x0102 双图 30B /
  *              0x0103 五图 75B / 0x0104 七图 105B / 0x0110 字符串 45B(15+30)
  *  - 图形 15B 位域: name[3] |
@@ -63,14 +63,20 @@ RMU.LIMITS = {
  * 设计器不区分红蓝方: main 色由客户端按己方颜色渲染。蓝方机器人 ID = 红方 ID + 100。 */
 RMU.ROBOT_IDS = [
   { id: 1, label: '重装' },
-  { id: 3, label: '步兵 3' },
-  { id: 4, label: '步兵 4' },
-  { id: 5, label: '步兵 5' },
+  { id: 3, label: '步兵' },
+  { id: 4, label: '步兵' },
+  { id: 5, label: '步兵' },
   { id: 6, label: '空中' },
   { id: 7, label: '哨兵' },
   { id: 8, label: '飞镖' },
   { id: 9, label: '雷达' },
 ];
+
+/* 2027 带宽: 重装/步兵/空中/飞镖 3720B/s; 哨兵/雷达 5120B/s */
+RMU.bytesPerSecFor = function(id) {
+  const t = Number(id) >= 100 ? Number(id) - 100 : Number(id);
+  return t === 7 || t === 9 ? 5120 : 3720;
+};
 
 /* ---------- CRC(表与算法同南航实现, 逐字节一致) ---------- */
 const CRC8_TAB = [
