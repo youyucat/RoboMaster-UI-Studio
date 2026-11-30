@@ -224,7 +224,7 @@ test('codegen: 静态/动态 C 文件齐全', () => {
   for (const mode of ['static', 'dynamic']) {
     const r = RMU.generateC(p, { mode });
     assert.ok(r.ok, JSON.stringify(r.diagnostics));
-    for (const n of ['rm_ui.h', 'rm_ui.c', 'README.md', 'CMakeLists.txt']) assert.ok(r.files[n], n);
+    for (const n of ['rm_ui.h', 'rm_ui.c', 'rm_ui_port.h', 'README.md', 'CMakeLists.txt']) assert.ok(r.files[n], n);
   }
 });
 
@@ -238,6 +238,7 @@ test('codegen: 混合模式静态/动态分组, 默认即混合', () => {
   assert.strictEqual(r.mode, 'mixed');
   assert.strictEqual(RMU.generateC(p).mode, 'mixed');
   const c = r.files['rm_ui.c'];
+  const h = r.files['rm_ui.h'];
   assert.ok(c.includes('rm_ui_default_dyn_figs[3]'), '动态图形应包含 I01/F01/D01');
   assert.ok(!c.includes('rm_ui_default_last_figs'), '混合模式不应生成全量 last 数组');
   const update = c.slice(c.indexOf('void rm_ui_default_update'), c.indexOf('void rm_ui_default_remove'));
@@ -246,6 +247,18 @@ test('codegen: 混合模式静态/动态分组, 默认即混合', () => {
   const md = r.files['README.md'];
   assert.ok(md.includes('混合模式分组'));
   assert.ok(md.includes('| default | 5 | 3 | 1 | 0 |'), '静态/动态分组统计不正确');
+  assert.ok(c.includes('rm_ui_default_redraw_step'), '缺少重连重绘入口');
+  assert.ok(c.includes('rm_ui_default_tick'), '缺少 tick 限速入口');
+  assert.ok(c.includes('rm_ui_default_clear_owned'), '缺少 clear_owned');
+  assert.ok(c.includes('rm_ui_batch_size'), '缺少 3/4/6 拆包');
+  assert.ok(c.includes('rm_ui_text_set_width'), '缺少定宽文本');
+  assert.ok(c.includes('rm_ui_circle_set'), '缺少类型化 setter');
+  assert.ok(h.includes('_Static_assert(sizeof(rm_ui_figure_t) == 15'), '缺少 15B 断言');
+  assert.ok(h.includes('源工程哈希'), '缺少源工程哈希');
+  assert.ok(h.includes('Manifest['), '缺少对象清单');
+  assert.ok(h.includes('RM_UI_BACKEND'), '缺少后端选项');
+  assert.ok(!c.includes('rm_ui_clear_all'), '不应导出 clear_all 核弹');
+  assert.ok(!c.includes('memset(payload, 0, sizeof(payload))'), '不应零填充包');
 });
 
 test('cimport: rm_ui.c 反向恢复帧/图形/文本/数值', () => {

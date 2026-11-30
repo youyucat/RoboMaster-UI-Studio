@@ -157,6 +157,11 @@ function validateProject(project, mode) {
       }
     }
 
+    const shared = figs.filter(f => [7, 8, 9].includes(Number(f.layer))).map(f => f.name).slice(0, 6);
+    if (shared.length) {
+      addDiag(diags, 'warn', `图层 7/8/9 可能与其他 UI 共用（${shared.join(', ')}）；请用 clear_owned()，不要整层删除`, where);
+    }
+
     /* 带宽预算: 混合模式只按动态对象估算; 静态对象只在 init 发送 */
     const measure = list => {
       const packets = RMU.frameToPackets(list, project.robotId || 1);
@@ -211,7 +216,7 @@ function emitObjectInit(o) {
   out.push(`    ${p}.detail_c = ${bits.c}; ${p}.detail_d = ${bits.d}; ${p}.detail_e = ${bits.e};`);
   if (o.isText) {
     const len = o.textBytes.length;
-    out.push(`    ${o.varName}.len = ${len}; ${o.varName}.head.detail_b = ${len};`);
+    out.push(`    ${o.varName}.head.detail_b = ${len};`);
     out.push(`    memset(${o.varName}.text, 0, ${L.textMax});`);
     out.push(`    memcpy(${o.varName}.text, ${o.varName}_text, ${len});`);
   }
@@ -250,14 +255,14 @@ function emitFrame(frames, mode) {
     for (const o of frame.objs) out.push(...emitObjectInit(o));
     out.push(...emitSendSequence(frame));
     if (mode === 'mixed') {
-      if (ndf) out.push(`    for (uint16_t i = 0; i < ${ndf}; i++) { rm_ui_${k}_dyn_figs[i]->operate = 2; rm_ui_${k}_last_dyn_figs[i] = *rm_ui_${k}_dyn_figs[i]; }`);
-      if (ndt) out.push(`    for (uint16_t i = 0; i < ${ndt}; i++) { rm_ui_${k}_dyn_texts[i]->head.operate = 2; rm_ui_${k}_last_dyn_texts[i] = *rm_ui_${k}_dyn_texts[i]; }`);
+      if (ndf) out.push(`    for (uint16_t i = 0; i < ${ndf}; i++) { rm_ui_${k}_dyn_figs[i]->operate = 2; rm_ui_${k}_last_dyn_figs[i] = *rm_ui_${k}_dyn_figs[i]; rm_ui_${k}_shown_figs[i] = 1; }`);
+      if (ndt) out.push(`    for (uint16_t i = 0; i < ${ndt}; i++) { rm_ui_${k}_dyn_texts[i]->head.operate = 2; rm_ui_${k}_last_dyn_texts[i] = *rm_ui_${k}_dyn_texts[i]; rm_ui_${k}_shown_texts[i] = 1; }`);
     } else {
       if (nf) out.push(`    for (uint16_t i = 0; i < ${nf}; i++) rm_ui_${k}_figs[i]->operate = 2;`);
       if (nt) out.push(`    for (uint16_t i = 0; i < ${nt}; i++) rm_ui_${k}_texts[i]->head.operate = 2;`);
       if (mode === 'dynamic') {
-        if (nf) out.push(`    for (uint16_t i = 0; i < ${nf}; i++) rm_ui_${k}_last_figs[i] = *rm_ui_${k}_figs[i];`);
-        if (nt) out.push(`    for (uint16_t i = 0; i < ${nt}; i++) rm_ui_${k}_last_texts[i] = *rm_ui_${k}_texts[i];`);
+        if (nf) out.push(`    for (uint16_t i = 0; i < ${nf}; i++) { rm_ui_${k}_last_figs[i] = *rm_ui_${k}_figs[i]; rm_ui_${k}_shown_figs[i] = 1; }`);
+        if (nt) out.push(`    for (uint16_t i = 0; i < ${nt}; i++) { rm_ui_${k}_last_texts[i] = *rm_ui_${k}_texts[i]; rm_ui_${k}_shown_texts[i] = 1; }`);
       }
     }
     out.push('}');
@@ -273,6 +278,7 @@ function emitFrame(frames, mode) {
           out.push(`    uint8_t df[${ndf}];`);
           out.push('    memset(df, 0, sizeof(df));');
           out.push(`    for (uint16_t i = 0; i < ${ndf}; i++) {`);
+          out.push(`        if (!rm_ui_${k}_shown_figs[i]) continue;`);
           out.push(`        if (memcmp(rm_ui_${k}_dyn_figs[i], &rm_ui_${k}_last_dyn_figs[i], sizeof(rm_ui_figure_t)) != 0) {`);
           out.push(`            rm_ui_${k}_dyn_figs[i]->operate = 2;`);
           out.push(`            rm_ui_${k}_last_dyn_figs[i] = *rm_ui_${k}_dyn_figs[i];`);
@@ -284,6 +290,7 @@ function emitFrame(frames, mode) {
           out.push(`    uint8_t dt[${ndt}];`);
           out.push('    memset(dt, 0, sizeof(dt));');
           out.push(`    for (uint16_t i = 0; i < ${ndt}; i++) {`);
+          out.push(`        if (!rm_ui_${k}_shown_texts[i]) continue;`);
           out.push(`        if (memcmp(rm_ui_${k}_dyn_texts[i], &rm_ui_${k}_last_dyn_texts[i], sizeof(rm_ui_text_t)) != 0) {`);
           out.push(`            rm_ui_${k}_dyn_texts[i]->head.operate = 2;`);
           out.push(`            rm_ui_${k}_last_dyn_texts[i] = *rm_ui_${k}_dyn_texts[i];`);
@@ -314,6 +321,7 @@ function emitFrame(frames, mode) {
         out.push(`    uint8_t df[${nf}];`);
         out.push(`    memset(df, 0, sizeof(df));`);
         out.push(`    for (uint16_t i = 0; i < ${nf}; i++) {`);
+        out.push(`        if (!rm_ui_${k}_shown_figs[i]) continue;`);
         out.push(`        if (memcmp(rm_ui_${k}_figs[i], &rm_ui_${k}_last_figs[i], sizeof(rm_ui_figure_t)) != 0) {`);
         out.push(`            rm_ui_${k}_figs[i]->operate = 2;`);
         out.push(`            rm_ui_${k}_last_figs[i] = *rm_ui_${k}_figs[i];`);
@@ -325,6 +333,7 @@ function emitFrame(frames, mode) {
         out.push(`    uint8_t dt[${nt}];`);
         out.push(`    memset(dt, 0, sizeof(dt));`);
         out.push(`    for (uint16_t i = 0; i < ${nt}; i++) {`);
+        out.push(`        if (!rm_ui_${k}_shown_texts[i]) continue;`);
         out.push(`        if (memcmp(rm_ui_${k}_texts[i], &rm_ui_${k}_last_texts[i], sizeof(rm_ui_text_t)) != 0) {`);
         out.push(`            rm_ui_${k}_texts[i]->head.operate = 2;`);
         out.push(`            rm_ui_${k}_last_texts[i] = *rm_ui_${k}_texts[i];`);
@@ -350,8 +359,37 @@ function emitFrame(frames, mode) {
 
     out.push(`void rm_ui_${k}_remove(void) {`);
     if (mode === 'mixed') {
-      for (const o of frame.figures) out.push(`    ${o.varName}.operate = 3;`);
-      for (const o of frame.texts) out.push(`    ${o.varName}.head.operate = 3;`);
+      for (const o of frame.staticFigures) out.push(`    ${o.varName}.operate = 3;`);
+      for (const o of frame.staticTexts) out.push(`    ${o.varName}.head.operate = 3;`);
+      if (ndf) {
+        out.push(`    for (uint16_t i = 0; i < ${ndf}; i++) if (rm_ui_${k}_shown_figs[i]) {`);
+        out.push(`        *rm_ui_${k}_dyn_figs[i] = rm_ui_${k}_last_dyn_figs[i];`);
+        out.push(`        rm_ui_${k}_dyn_figs[i]->operate = 3;`);
+        out.push(`        rm_ui_${k}_shown_figs[i] = 0;`);
+        out.push('    }');
+      }
+      if (ndt) {
+        out.push(`    for (uint16_t i = 0; i < ${ndt}; i++) if (rm_ui_${k}_shown_texts[i]) {`);
+        out.push(`        *rm_ui_${k}_dyn_texts[i] = rm_ui_${k}_last_dyn_texts[i];`);
+        out.push(`        rm_ui_${k}_dyn_texts[i]->head.operate = 3;`);
+        out.push(`        rm_ui_${k}_shown_texts[i] = 0;`);
+        out.push('    }');
+      }
+    } else if (mode === 'dynamic') {
+      if (nf) {
+        out.push(`    for (uint16_t i = 0; i < ${nf}; i++) if (rm_ui_${k}_shown_figs[i]) {`);
+        out.push(`        *rm_ui_${k}_figs[i] = rm_ui_${k}_last_figs[i];`);
+        out.push(`        rm_ui_${k}_figs[i]->operate = 3;`);
+        out.push(`        rm_ui_${k}_shown_figs[i] = 0;`);
+        out.push('    }');
+      }
+      if (nt) {
+        out.push(`    for (uint16_t i = 0; i < ${nt}; i++) if (rm_ui_${k}_shown_texts[i]) {`);
+        out.push(`        *rm_ui_${k}_texts[i] = rm_ui_${k}_last_texts[i];`);
+        out.push(`        rm_ui_${k}_texts[i]->head.operate = 3;`);
+        out.push(`        rm_ui_${k}_shown_texts[i] = 0;`);
+        out.push('    }');
+      }
     } else {
       if (nf) out.push(`    for (uint16_t i = 0; i < ${nf}; i++) rm_ui_${k}_figs[i]->operate = 3;`);
       if (nt) out.push(`    for (uint16_t i = 0; i < ${nt}; i++) rm_ui_${k}_texts[i]->head.operate = 3;`);
@@ -359,8 +397,50 @@ function emitFrame(frames, mode) {
     out.push(...emitSendSequence(frame));
     out.push('}');
     out.push('');
+
+    out.push(`void rm_ui_${k}_clear_owned(void) { rm_ui_${k}_remove(); }`);
+    out.push('');
+    out.push(`static uint16_t rm_ui_${k}_redraw_i = 0;`);
+    out.push(`void rm_ui_${k}_redraw_step(void) {`);
+    if (frame.objs.length) {
+      out.push(`    switch (rm_ui_${k}_redraw_i++ % ${frame.objs.length}) {`);
+      frame.objs.forEach((o, i) => {
+        out.push(`    case ${i}:`);
+        if (o.isText) {
+          out.push(`        ${o.varName}.head.operate = 1; rm_ui_send_text(&${o.varName});`);
+        } else {
+          out.push(`        ${o.varName}.operate = 1; { rm_ui_figure_t *p = &${o.varName}; rm_ui_send_figures(&p, 1); }`);
+        }
+        out.push('        break;');
+      });
+      out.push('    default: break;');
+      out.push('    }');
+    }
+    out.push('}');
+    out.push(`void rm_ui_${k}_redraw_all(void) { for (uint16_t i = 0; i < ${frame.objs.length}; i++) rm_ui_${k}_redraw_step(); }`);
+    out.push('');
+    out.push(`static uint32_t rm_ui_${k}_last_tick = 0;`);
+    out.push(`uint8_t rm_ui_${k}_tick(uint32_t now_ms) {`);
+    out.push('    if ((int32_t)(now_ms - rm_ui_' + k + '_last_tick) < RM_UI_TICK_MS) return 0;');
+    out.push(`    rm_ui_${k}_last_tick = now_ms;`);
+    out.push('    rm_ui_tx_count = 0;');
+    out.push(`    rm_ui_${k}_update();`);
+    out.push('    return rm_ui_tx_count;');
+    out.push('}');
+    out.push('');
   }
   return out;
+}
+
+const RM_UI_GENERATOR_VERSION = '2.1.0';
+function projectHash(project) {
+  const text = JSON.stringify(project);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = ((h ^ text.charCodeAt(i)) * 16777619) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
+function frameLayers(frame) {
+  return [...new Set(frame.objs.map(o => o.f.layer))].sort((a, b) => a - b).join(', ');
 }
 
 function emitHeader(project, frames, mode, diagnostics) {
@@ -372,10 +452,15 @@ function emitHeader(project, frames, mode, diagnostics) {
   if (meta.teamName) out.push(` * 战队: ${ctext(meta.teamName)}`);
   if (meta.source) out.push(` * 来源: ${ctext(meta.source)}`);
   if (meta.note) out.push(` * 备注: ${ctext(meta.note)}`);
-  out.push(` * 生成时间: ${new Date().toISOString()}`);
+  out.push(` * 生成器: RM-JIT-UI v${RM_UI_GENERATOR_VERSION} · 协议 2027 · 源工程哈希 ${projectHash(project)}`);
   out.push(' * 协议: 0x0301 / 子内容 0x0100、0x0101、0x0102、0x0103、0x0104、0x0110');
+  out.push(' * 重新生成: 在 RM-JIT-UI 中打开源工程 → 导出 C；本文件不要手改');
   out.push(' * 坐标系: 左下原点, Y 向上, 1920×1080; 弧角 0°=12 点钟, 顺时针');
   out.push(' * 注意: 位域依赖小端编译器(GCC/ARMCC/Clang); 结构体必须 15 字节');
+  for (const frame of frames) {
+    out.push(` * Manifest[${frame.name}] layers=${frameLayers(frame) || '-'} objects=${frame.objs.length}`);
+    for (const o of frame.objs) out.push(` *   ${o.varName}: name=${o.f.name} type=${o.f.type} layer=${o.f.layer}`);
+  }
   out.push(' * ============================================================ */');
   out.push('#ifndef RM_UI_GENERATED_H');
   out.push('#define RM_UI_GENERATED_H');
@@ -413,24 +498,56 @@ function emitHeader(project, frames, mode, diagnostics) {
   out.push('typedef struct RM_UI_PACKED {');
   out.push('    rm_ui_figure_t head;');
   out.push('    uint8_t        text[RM_UI_TEXT_MAX];');
-  out.push('    uint8_t        len;       /* 实际字节数, 发送时写入 head.detail_b */');
   out.push('} rm_ui_text_t;');
   out.push('');
+  out.push('#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L');
+  out.push('_Static_assert(sizeof(rm_ui_figure_t) == 15, "rm_ui_figure_t must be 15 bytes");');
+  out.push('_Static_assert(sizeof(rm_ui_text_t) == 45, "rm_ui_text_t must be 45 bytes");');
+  out.push('_Static_assert(offsetof(rm_ui_text_t, text) == 15, "text must follow head");');
+  out.push('#else');
   out.push('typedef char rm_ui_figure_size_check[(sizeof(rm_ui_figure_t) == 15) ? 1 : -1];');
   out.push('typedef char rm_ui_text_offset_check[(offsetof(rm_ui_text_t, text) == 15) ? 1 : -1];');
+  out.push('#endif');
+  out.push('');
+  out.push('/* 后端: 0=raw 完整帧/CRC(默认), 1=payload-only 交给宿主打包, 2=native 宿主绘制 */');
+  out.push('#ifndef RM_UI_BACKEND');
+  out.push('#define RM_UI_BACKEND 0');
+  out.push('#endif');
+  out.push('#define RM_UI_BACKEND_RAW 0');
+  out.push('#define RM_UI_BACKEND_PAYLOAD 1');
+  out.push('#define RM_UI_BACKEND_NATIVE 2');
   out.push('');
   out.push('/* 机器人 ID: 2027 兵种编号 1/3/4/5/6/7/8/9; 蓝方 +100; 初始化前可修改 */');
-  out.push(`extern uint16_t rm_ui_robot_id;`);
+  out.push('extern uint16_t rm_ui_robot_id;');
+  out.push('/* 包序号: 与工程 referee_ui_seq 共用同一串口时请二选一, 或调用 rm_ui_seq_set 同步 */');
+  out.push('extern uint8_t rm_ui_seq;');
+  out.push('void rm_ui_seq_set(uint8_t seq);');
   out.push('');
-  out.push('/* 用户实现: 把 len 字节写入 UI 串口 */');
+  out.push('/* 用户实现: 把 len 字节写入 UI 串口；异步发送时必须自行拷贝数据 */');
   out.push('void rm_ui_write(const uint8_t *buf, uint16_t len);');
   out.push('#ifndef RM_UI_WRITE');
   out.push('#define RM_UI_WRITE(buf, len) rm_ui_write((buf), (len))');
   out.push('#endif');
+  out.push('/* payload 后端: 宿主实现，content_id + 15B 图元/45B 文本，不含帧头/CRC */');
+  out.push('#ifndef RM_UI_SEND_CONTENT');
+  out.push('#define RM_UI_SEND_CONTENT(content_id, payload, len) ((void)0)');
+  out.push('#endif');
+  out.push('/* native 后端: 宿主把 15B 图元映射到 referee_ui_*_draw */');
+  out.push('#ifndef RM_UI_NATIVE_FIGURE');
+  out.push('#define RM_UI_NATIVE_FIGURE(fig) ((void)0)');
+  out.push('#endif');
+  out.push('#ifndef RM_UI_NATIVE_TEXT');
+  out.push('#define RM_UI_NATIVE_TEXT(txt) ((void)0)');
+  out.push('#endif');
   out.push('');
   out.push('void rm_ui_text_set(rm_ui_text_t *t, const char *s);');
-  out.push('void rm_ui_clear_all(void);');
-  out.push('void rm_ui_clear_layer(uint8_t layer);');
+  out.push('void rm_ui_text_set_width(rm_ui_text_t *t, const char *s, uint8_t width);');
+  out.push('void rm_ui_clear_layer(uint8_t layer);   /* 慎用: 会删同层所有对象 */');
+  out.push('void rm_ui_line_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t x2, uint16_t y2, uint8_t color, uint8_t layer, uint8_t width);');
+  out.push('void rm_ui_rect_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t x2, uint16_t y2, uint8_t color, uint8_t layer, uint8_t width);');
+  out.push('void rm_ui_circle_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t r, uint8_t color, uint8_t layer, uint8_t width);');
+  out.push('void rm_ui_ellipse_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t rx, uint16_t ry, uint8_t color, uint8_t layer, uint8_t width);');
+  out.push('void rm_ui_arc_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t rx, uint16_t ry, uint8_t a0, uint8_t a1, uint8_t color, uint8_t layer, uint8_t width);');
   out.push('');
   for (const frame of frames) {
     out.push(`/* ---- Frame ${frame.name} ---- */`);
@@ -441,6 +558,10 @@ function emitHeader(project, frames, mode, diagnostics) {
     out.push(`void rm_ui_${frame.key}_init(void);`);
     out.push(`void rm_ui_${frame.key}_update(void);`);
     out.push(`void rm_ui_${frame.key}_remove(void);`);
+    out.push(`void rm_ui_${frame.key}_clear_owned(void);`);
+    out.push(`void rm_ui_${frame.key}_redraw_step(void);`);
+    out.push(`void rm_ui_${frame.key}_redraw_all(void);`);
+    out.push(`uint8_t rm_ui_${frame.key}_tick(uint32_t now_ms);`);
     out.push('');
   }
   out.push('#ifdef __cplusplus');
@@ -475,8 +596,24 @@ function emitSource(project, frames, mode) {
   out.push('#include <string.h>');
   out.push('');
   out.push(`uint16_t rm_ui_robot_id = ${clamp(project.robotId || 1, 1, 0xffff)};`);
-  out.push('static uint8_t rm_ui_seq = 0;');
+  out.push('uint8_t rm_ui_seq = 0;');
   out.push('');
+  out.push('#define RM_UI_TICK_MS 34');
+  out.push('#define RM_UI_TICK_MAX_PACKETS 2');
+  out.push('static uint32_t rm_ui_now_ms = 0;');
+  out.push('static uint8_t rm_ui_rate_enabled = 0;');
+  out.push('static uint8_t rm_ui_tx_count = 0;');
+  out.push('static uint32_t rm_ui_next_ms[6] = {0};');
+  out.push('static uint8_t rm_ui_slot(uint16_t cid) {');
+  out.push('    if (cid == 0x0100) return 0;');
+  out.push('    if (cid >= 0x0101 && cid <= 0x0104) return (uint8_t)(cid - 0x0100);');
+  out.push('    if (cid == 0x0110) return 5;');
+  out.push('    return 0;');
+  out.push('}');
+  out.push('');
+  out.push('void rm_ui_seq_set(uint8_t seq) { rm_ui_seq = seq; }');
+  out.push('');
+  out.push('#if RM_UI_BACKEND == RM_UI_BACKEND_RAW');
   out.push(...emitCArray('rm_ui_crc8_tab', RMU.CRC8_TAB, 16, 1));
   out.push('static uint8_t rm_ui_crc8(const uint8_t *p, uint32_t n) {');
   out.push('    uint8_t crc = 0xFF;');
@@ -490,8 +627,17 @@ function emitSource(project, frames, mode) {
   out.push('    while (n--) crc = (crc >> 8) ^ rm_ui_crc16_tab[(crc ^ *p++) & 0xFF];');
   out.push('    return crc;');
   out.push('}');
+  out.push('#endif');
   out.push('');
-  out.push('static void rm_ui_send_content(uint16_t content_id, const uint8_t *payload, uint16_t len) {');
+  out.push('static uint8_t rm_ui_send_content(uint16_t content_id, const uint8_t *payload, uint16_t len) {');
+  out.push('    (void)content_id; (void)payload; (void)len;');
+  out.push('    if (rm_ui_rate_enabled) {');
+  out.push('        uint8_t slot = rm_ui_slot(content_id);');
+  out.push('        if (rm_ui_tx_count >= RM_UI_TICK_MAX_PACKETS) return 0;');
+  out.push('        if (rm_ui_now_ms < rm_ui_next_ms[slot]) return 0;');
+  out.push('        rm_ui_next_ms[slot] = rm_ui_now_ms + RM_UI_TICK_MS;');
+  out.push('    }');
+  out.push('#if RM_UI_BACKEND == RM_UI_BACKEND_RAW');
   out.push('    uint8_t buf[13 + 105 + 2];');
   out.push('    uint16_t data_len = 6 + len;');
   out.push('    uint16_t client_id = (uint16_t)(rm_ui_robot_id + 0x0100);');
@@ -514,47 +660,96 @@ function emitSource(project, frames, mode) {
   out.push('        buf[14 + len] = (uint8_t)(crc >> 8);');
   out.push('    }');
   out.push('    RM_UI_WRITE(buf, (uint16_t)(15 + len));');
+  out.push('#elif RM_UI_BACKEND == RM_UI_BACKEND_PAYLOAD');
+  out.push('    RM_UI_SEND_CONTENT(content_id, payload, len);');
+  out.push('#elif RM_UI_BACKEND == RM_UI_BACKEND_NATIVE');
+  out.push('    if (content_id >= 0x0101 && content_id <= 0x0104) {');
+  out.push('        for (uint16_t i = 0; i + 15 <= len; i += 15) RM_UI_NATIVE_FIGURE((const rm_ui_figure_t *)(payload + i));');
+  out.push('    } else if (content_id == 0x0110 && len >= 45) {');
+  out.push('        RM_UI_NATIVE_TEXT((const rm_ui_text_t *)payload);');
+  out.push('    }');
+  out.push('#else');
+  out.push('#error "Unknown RM_UI_BACKEND"');
+  out.push('#endif');
+  out.push('    rm_ui_tx_count++;');
+  out.push('    return 1;');
   out.push('}');
   out.push('');
   const hasFigures = frames.some(f => f.figures.length);
   const hasTexts = frames.some(f => f.texts.length);
   if (hasFigures) {
-    out.push('static void rm_ui_send_figures(rm_ui_figure_t *const *figs, uint8_t n) {');
-    out.push('    uint8_t payload[7 * 15];');
-    out.push('    uint8_t size = (n <= 1) ? 1 : (n <= 2) ? 2 : (n <= 5) ? 5 : 7;');
-    out.push('    uint16_t content_id;');
-    out.push('    memset(payload, 0, sizeof(payload));');
-    out.push('    for (uint8_t i = 0; i < n && i < size; i++) memcpy(&payload[i * 15], figs[i], 15);');
-    out.push('    if (size == 1) content_id = 0x0101;');
-    out.push('    else if (size == 2) content_id = 0x0102;');
-    out.push('    else if (size == 5) content_id = 0x0103;');
-    out.push('    else content_id = 0x0104;');
-    out.push('    rm_ui_send_content(content_id, payload, (uint16_t)(size * 15));');
+    out.push('static uint8_t rm_ui_batch_size(uint8_t n) {');
+    out.push('    if (n >= 7) return 7;');
+    out.push('    if (n >= 6) return 5;');
+    out.push('    if (n >= 5) return 5;');
+    out.push('    if (n >= 2) return 2;');
+    out.push('    return 1;');
+    out.push('}');
+    out.push('');
+    out.push('static uint8_t rm_ui_send_figures(rm_ui_figure_t *const *figs, uint8_t n) {');
+    out.push('    uint8_t sent = 0;');
+    out.push('    while (n) {');
+    out.push('        uint8_t size = rm_ui_batch_size(n);');
+    out.push('        uint8_t payload[7 * 15];');
+    out.push('        uint16_t content_id = (size == 1) ? 0x0101 : (size == 2) ? 0x0102 : (size == 5) ? 0x0103 : 0x0104;');
+    out.push('        for (uint8_t i = 0; i < size; i++) memcpy(&payload[i * 15], figs[i], 15);');
+    out.push('        if (!rm_ui_send_content(content_id, payload, (uint16_t)(size * 15))) break;');
+    out.push('        sent += size; figs += size; n -= size;');
+    out.push('    }');
+    out.push('    return sent;');
     out.push('}');
     out.push('');
   }
   if (hasTexts) {
-    out.push('static void rm_ui_send_text(rm_ui_text_t *t) {');
+    out.push('static uint8_t rm_ui_send_text(const rm_ui_text_t *t) {');
     out.push('    uint8_t payload[45];');
-    out.push('    if (t->len > RM_UI_TEXT_MAX) t->len = RM_UI_TEXT_MAX;');
-    out.push('    t->head.detail_b = t->len;');
-    out.push('    memcpy(payload, &t->head, 15);');
-    out.push('    memcpy(payload + 15, t->text, RM_UI_TEXT_MAX);');
-    out.push('    rm_ui_send_content(0x0110, payload, 45);');
+    out.push('    rm_ui_text_t tmp = *t;');
+    out.push('    if (tmp.head.detail_b > RM_UI_TEXT_MAX) tmp.head.detail_b = RM_UI_TEXT_MAX;');
+    out.push('    memcpy(payload, &tmp.head, 15);');
+    out.push('    memcpy(payload + 15, tmp.text, RM_UI_TEXT_MAX);');
+    out.push('    return rm_ui_send_content(0x0110, payload, 45);');
     out.push('}');
     out.push('');
   }
+  out.push('void rm_ui_text_set_width(rm_ui_text_t *t, const char *s, uint8_t width) {');
+  out.push('    size_t n = s ? strlen(s) : 0;');
+  out.push('    if (width > RM_UI_TEXT_MAX) width = RM_UI_TEXT_MAX;');
+  out.push('    if (n > width) n = width;');
+  out.push('    while (n && ((uint8_t)s[n] & 0xC0) == 0x80) n--;');
+  out.push('    memset(t->text, 0, RM_UI_TEXT_MAX);');
+  out.push('    if (n) memcpy(t->text, s, n);');
+  out.push('    if (width > n) memset(t->text + n, 0x20, width - n);');
+  out.push('    t->head.detail_b = (uint8_t)(width ? width : n);');
+  out.push('}');
   out.push('void rm_ui_text_set(rm_ui_text_t *t, const char *s) {');
   out.push('    size_t n = s ? strlen(s) : 0;');
   out.push('    if (n > RM_UI_TEXT_MAX) n = RM_UI_TEXT_MAX;');
+  out.push('    while (n && ((uint8_t)s[n] & 0xC0) == 0x80) n--;');
   out.push('    memset(t->text, 0, RM_UI_TEXT_MAX);');
   out.push('    if (n) memcpy(t->text, s, n);');
-  out.push('    t->len = (uint8_t)n;');
   out.push('    t->head.detail_b = (uint8_t)n;');
   out.push('}');
   out.push('');
-  out.push('void rm_ui_clear_all(void) { uint8_t p[2] = { 2, 0 }; rm_ui_send_content(0x0100, p, 2); }');
   out.push('void rm_ui_clear_layer(uint8_t layer) { uint8_t p[2] = { 1, layer }; rm_ui_send_content(0x0100, p, 2); }');
+  out.push('');
+  out.push('static void rm_ui_base_set(rm_ui_figure_t *f, uint8_t type, uint8_t color, uint8_t layer, uint8_t width) {');
+  out.push('    f->operate = 2; f->type = type; f->color = color & 0x0F; f->layer = layer & 0x0F; f->width = width;');
+  out.push('}');
+  out.push('void rm_ui_line_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t x2, uint16_t y2, uint8_t color, uint8_t layer, uint8_t width) {');
+  out.push('    rm_ui_base_set(f, 0, color, layer, width); f->start_x = x; f->start_y = y; f->detail_d = x2 & 0x7FF; f->detail_e = y2 & 0x7FF;');
+  out.push('}');
+  out.push('void rm_ui_rect_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t x2, uint16_t y2, uint8_t color, uint8_t layer, uint8_t width) {');
+  out.push('    rm_ui_base_set(f, 1, color, layer, width); f->start_x = x; f->start_y = y; f->detail_d = x2 & 0x7FF; f->detail_e = y2 & 0x7FF;');
+  out.push('}');
+  out.push('void rm_ui_circle_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t r, uint8_t color, uint8_t layer, uint8_t width) {');
+  out.push('    rm_ui_base_set(f, 2, color, layer, width); f->start_x = x; f->start_y = y; f->detail_c = r & 0x3FF;');
+  out.push('}');
+  out.push('void rm_ui_ellipse_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t rx, uint16_t ry, uint8_t color, uint8_t layer, uint8_t width) {');
+  out.push('    rm_ui_base_set(f, 3, color, layer, width); f->start_x = x; f->start_y = y; f->detail_d = rx & 0x7FF; f->detail_e = ry & 0x7FF;');
+  out.push('}');
+  out.push('void rm_ui_arc_set(rm_ui_figure_t *f, uint16_t x, uint16_t y, uint16_t rx, uint16_t ry, uint8_t a0, uint8_t a1, uint8_t color, uint8_t layer, uint8_t width) {');
+  out.push('    rm_ui_base_set(f, 4, color, layer, width); f->start_x = x; f->start_y = y; f->detail_a = a0; f->detail_b = a1; f->detail_d = rx & 0x7FF; f->detail_e = ry & 0x7FF;');
+  out.push('}');
   out.push('');
   out.push('/* ===== 对象定义 ===== */');
   for (const frame of frames) {
@@ -573,24 +768,58 @@ function emitSource(project, frames, mode) {
       if (ndf) {
         out.push(`static rm_ui_figure_t *const rm_ui_${frame.key}_dyn_figs[${ndf}] = { ${frame.dynFigures.map(o => '&' + o.varName).join(', ')} };`);
         out.push(`static rm_ui_figure_t rm_ui_${frame.key}_last_dyn_figs[${ndf}];`);
+        out.push(`static uint8_t rm_ui_${frame.key}_shown_figs[${ndf}];`);
       }
       if (ndt) {
         out.push(`static rm_ui_text_t *const rm_ui_${frame.key}_dyn_texts[${ndt}] = { ${frame.dynTexts.map(o => '&' + o.varName).join(', ')} };`);
         out.push(`static rm_ui_text_t rm_ui_${frame.key}_last_dyn_texts[${ndt}];`);
+        out.push(`static uint8_t rm_ui_${frame.key}_shown_texts[${ndt}];`);
       }
     } else {
       if (nf) {
         out.push(`static rm_ui_figure_t *const rm_ui_${frame.key}_figs[${nf}] = { ${frame.figures.map(o => '&' + o.varName).join(', ')} };`);
-        if (mode === 'dynamic') out.push(`static rm_ui_figure_t rm_ui_${frame.key}_last_figs[${nf}];`);
+        if (mode === 'dynamic') { out.push(`static rm_ui_figure_t rm_ui_${frame.key}_last_figs[${nf}];`); out.push(`static uint8_t rm_ui_${frame.key}_shown_figs[${nf}];`); }
       }
       if (nt) {
         out.push(`static rm_ui_text_t *const rm_ui_${frame.key}_texts[${nt}] = { ${frame.texts.map(o => '&' + o.varName).join(', ')} };`);
-        if (mode === 'dynamic') out.push(`static rm_ui_text_t rm_ui_${frame.key}_last_texts[${nt}];`);
+        if (mode === 'dynamic') { out.push(`static rm_ui_text_t rm_ui_${frame.key}_last_texts[${nt}];`); out.push(`static uint8_t rm_ui_${frame.key}_shown_texts[${nt}];`); }
       }
     }
     out.push('');
   }
   out.push(...emitFrame(frames, mode));
+  return out.join('\n');
+}
+
+function emitPortHeader(project) {
+  const out = [];
+  out.push('/* ============================================================');
+  out.push(' * rm_ui_port.h —— 把生成物接到你的串口/帧层');
+  out.push(' * 本文件是模板, 按工程修改; 不参与生成物 diff 校验。');
+  out.push(' * ============================================================ */');
+  out.push('#ifndef RM_UI_PORT_H');
+  out.push('#define RM_UI_PORT_H');
+  out.push('');
+  out.push('/* 0=raw 完整帧(默认), 1=payload-only, 2=native 绘制 */');
+  out.push('#define RM_UI_BACKEND 0');
+  out.push('');
+  out.push('#if RM_UI_BACKEND == 0');
+  out.push('/* 同步发送: 返回前必须完成写串口; 异步发送: 在函数内拷贝 buf */');
+  out.push('#include "your_uart.h"');
+  out.push('#define RM_UI_WRITE(buf, len) your_uart_write((buf), (len))');
+  out.push('#elif RM_UI_BACKEND == 1');
+  out.push('/* 宿主负责 0x0301 帧头/CRC/序号, 这里只收 content_id + payload */');
+  out.push('#define RM_UI_SEND_CONTENT(content_id, payload, len) your_ui_send((content_id), (payload), (len))');
+  out.push('#elif RM_UI_BACKEND == 2');
+  out.push('/* 宿主把 15B 图元映射到 referee_ui_*_draw, 45B 文本映射到 char_draw */');
+  out.push('#define RM_UI_NATIVE_FIGURE(fig) your_native_figure((fig))');
+  out.push('#define RM_UI_NATIVE_TEXT(txt) your_native_text((txt))');
+  out.push('#endif');
+  out.push('');
+  out.push('/* 如果工程已有 referee_ui_seq, 建议让两边共用同一个计数器 */');
+  out.push('/* 例: rm_ui_seq_set(referee_ui_seq); 或把 rm_ui_seq 宏映射到工程变量 */');
+  out.push('');
+  out.push('#endif /* RM_UI_PORT_H */');
   return out.join('\n');
 }
 
@@ -615,24 +844,29 @@ function emitReadme(project, frames, mode, diagnostics) {
     out.push('');
   }
   out.push('## 集成');
-  out.push('1. 把 `rm_ui.h`、`rm_ui.c` 加入工程。');
-  out.push('2. 实现发送函数：');
+  out.push('1. 把 `rm_ui.h`、`rm_ui.c`、`rm_ui_port.h` 加入工程。');
+  out.push('2. 按 `rm_ui_port.h` 选择后端（raw/payload/native）并实现发送：');
   out.push('```c');
   out.push('void rm_ui_write(const uint8_t *buf, uint16_t len) {');
   out.push('    HAL_UART_Transmit(&huart6, (uint8_t *)buf, len, 100);');
   out.push('}');
+  out.push('/* 或 RM_UI_BACKEND=1 时实现 RM_UI_SEND_CONTENT，CRC/帧头交给宿主 */');
   out.push('```');
   out.push('3. 初始化前设置 `rm_ui_robot_id`（2027 兵种编号：1 重装、3~5 步兵、6 空中、7 哨兵、8 飞镖、9 雷达；蓝方 +100）。');
-  out.push('4. 先 `rm_ui_clear_all()`，再调用某一帧的 `rm_ui_<frame>_init()`。');
+  out.push('4. 调用某一帧的 `rm_ui_<frame>_init()`；需要重启恢复时调用 `rm_ui_<frame>_clear_owned()` 或 `redraw_step()`，不要清空别人图层。');
   out.push('');
   out.push('## API');
   out.push('```c');
   out.push('void rm_ui_<frame>_init(void);   /* 发送 add 包并记录动态基准 */');
   out.push('void rm_ui_<frame>_update(void); /* 混合/动态: 仅重发变化对象; 静态: 重发整帧 */');
-  out.push('void rm_ui_<frame>_remove(void); /* 删除整帧对象 */');
-  out.push('void rm_ui_clear_all(void);');
-  out.push('void rm_ui_clear_layer(uint8_t layer);');
+  out.push('void rm_ui_<frame>_remove(void); /* 删除本帧对象 */');
+  out.push('void rm_ui_<frame>_clear_owned(void); /* 只删本帧自己的对象 */');
+  out.push('void rm_ui_<frame>_redraw_step(void); /* 重连自愈: 每次补发 1 个 ADD */');
+  out.push('void rm_ui_<frame>_redraw_all(void);');
+  out.push('uint8_t rm_ui_<frame>_tick(uint32_t now_ms); /* 34ms 门限, 返回发包数 */');
+  out.push('void rm_ui_clear_layer(uint8_t layer); /* 慎用: 删整层 */');
   out.push('void rm_ui_text_set(rm_ui_text_t *t, const char *s);');
+  out.push('void rm_ui_text_set_width(rm_ui_text_t *t, const char *s, uint8_t width);');
   out.push('```');
   out.push('');
   if (mode === 'mixed') {
@@ -667,11 +901,13 @@ function emitReadme(project, frames, mode, diagnostics) {
   out.push('```');
   out.push('');
   out.push('## 注意');
-  out.push('- 每包 ≤7 图；1/2/5/7 会按协议补齐，空位 operate=0。');
+  out.push('- 每包 ≤7 图；3/4/6 按 2+1、2+2、5+1 拆分，不发送全零补齐图元。');
   out.push(`- 全局 ≤30Hz；当前兵种预算 ${budget}B/s（哨兵/雷达 5120，其余 3720），运行期仍需自行限速。`);
-  out.push('- 文本仅 ASCII，最长 30 字节；`rm_ui_text_set` 会安全截断。');
+  out.push('- 文本最长 30 字节；中文按 UTF-8 3B 估算，`rm_ui_text_set_width` 用空格补齐固定宽度，不使用 printf。');
   out.push('- 位域结构依赖小端编译器；`rm_ui_figure_t` 必须为 15 字节（头文件有编译期检查）。');
   out.push('- 静态模式 `update` 重发整帧；动态/混合模式使用 `memcmp` 只发变化对象；混合模式只扫描动态组。');
+  out.push('- `rm_ui_seq` 与工程 `referee_ui_seq` 共用同一串口时，必须二选一或调用 `rm_ui_seq_set` 同步。');
+  out.push('- 图层 7/8/9 常被其他 UI 共用；优先用 `clear_owned()`，不要调用整层删除。');
   out.push('');
   if (diagnostics.length) {
     out.push('## 生成诊断');
@@ -716,6 +952,7 @@ function generate(project, opts) {
   const files = {
     'rm_ui.h': emitHeader(project, frames, mode, diagnostics),
     'rm_ui.c': emitSource(project, frames, mode),
+    'rm_ui_port.h': emitPortHeader(project),
     'CMakeLists.txt': cmakeLines.join('\n'),
     'README.md': emitReadme(project, frames, mode, diagnostics),
   };

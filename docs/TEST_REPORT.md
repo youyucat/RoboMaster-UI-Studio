@@ -66,7 +66,7 @@ node tests/run.js
 gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 ```
 
-结果：**静态 / 动态 / 混合均通过**（`gcc -std=c11 -Wall -Wextra -Werror`）。混合模式 `init` 发送全部对象，`update` 只扫描数字与已绑定对象；静态 `POWER:` 不进入 update。生成的 C 头注释包含战队/来源；`.rmui` meta 保留。
+结果：**静态 / 动态 / 混合均通过；raw / payload / native 三种后端也均通过**（`gcc -std=c11 -Wall -Wextra -Werror`）。2.1 生成物额外验证：6 图按 5+1 拆包（无全零图元）、`sizeof(rm_ui_figure_t)=15` / `sizeof(rm_ui_text_t)=45`、`rm_ui_text_set_width` 定宽补空格、`redraw_step/tick/clear_owned` 符号存在、`rm_ui_clear_all` 不再生成。
 
 ## 3. 浏览器功能回归
 
