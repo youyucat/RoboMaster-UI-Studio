@@ -962,6 +962,26 @@ kbd {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent);
 }
 .serial-mini .btn { padding: 2px 7px; height: 24px; }
+.serial-mini-states {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: min(62vw, 720px);
+}
+.serial-mini-states label {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-mid);
+  white-space: nowrap;
+}
+.serial-mini-states .select {
+  height: 24px;
+  max-width: 150px;
+  font-size: 11px;
+}
 
 /* 右栏: 属性面板内部滚动, 校验/协议统计固定, 禁止内容压到兄弟面板 */
 .side-right > .panel-grow {

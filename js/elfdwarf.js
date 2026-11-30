@@ -462,7 +462,82 @@ function extractDwarfFigures(elf) {
     if (figs.length >= 200) break;
   }
   if (!figs.length) return { figs: [], reason: 'DWARF 初始化调用没有可用坐标' };
-  return { figs, functionName: dominant, callCount: count, warnings };
+
+  /* 收集所有绘制调用里的文本/颜色变体，生成动态状态选项 */
+  const variants = new Map();
+  for (const c of drawCalls) {
+    const nameArg = valOf(c, 1);
+    const nm = nameArg && nameArg.kind === 'addr' ? readStrVa(nameArg.value) : '';
+    if (!nm || nm.length > 3) continue;
+    const type = typeOf(c.name);
+    if (!type) continue;
+    let text = '';
+    if (type === 'text') {
+      const isRef = /referee_ui_char_draw$/.test(c.name);
+      const sv = valOf(c, isRef ? 9 : 10);
+      const lit = sv && sv.kind === 'addr' ? readStrVa(sv.value) : '';
+      text = lit && lit !== '%s' ? lit : (lit === '%s' ? statusBefore(c) : '');
+    }
+    const color = num(c, 4);
+    if (!text && color == null) continue;
+    let vx = null, vy = null;
+    if (type === 'line' || type === 'rect' || type === 'round' || type === 'ellipse') { vx = num(c, 6); vy = num(c, 7); }
+    else if (type === 'arc') { vx = num(c, 8); vy = num(c, 9); }
+    else if (type === 'text') { const r = /referee_ui_char_draw$/.test(c.name); vx = num(c, r ? 7 : 8); vy = num(c, r ? 8 : 9); }
+    else if (type === 'float') { vx = num(c, 8); vy = num(c, 9); }
+    else if (type === 'int') { vx = num(c, 7); vy = num(c, 8); }
+    if (!variants.has(nm)) variants.set(nm, []);
+    const list = variants.get(nm);
+    if (!list.some(v => v.text === text && v.color === color && v.x === vx && v.y === vy)) list.push({ text, color, x: vx, y: vy });
+  }
+  const labelMap = { SPIN: '小陀螺', FRICT: '摩擦轮', FRICTION: '摩擦轮', LOADER: '拨弹盘', LOAD: '发射', TIER: '发射档', HEAT: '热量', CHASSIS: '底盘', GUN: '发射' };
+  function labelFor(fig) {
+    let best = null;
+    for (const f of figs) {
+      if (f === fig || f.type !== 'text' || !f.text) continue;
+      const t = String(f.text).trim();
+      if (!t || t.length > 12 || t === '%s') continue;
+      if (Math.abs(Number(f.y) - Number(fig.y)) > 6) continue;
+      if (Number(f.x) >= Number(fig.x)) continue;
+      if (!best || Number(f.x) > Number(best.x)) best = f;
+    }
+    if (best) {
+      const t = String(best.text).trim().split(/\s+/)[0].toUpperCase();
+      if (labelMap[t]) return labelMap[t];
+      if (t.length <= 10) return t + ' 状态';
+    }
+    return (fig.label || fig.name) + ' 颜色';
+  }
+  const states = [];
+  for (const fig of figs) {
+    const all = variants.get(fig.name) || [];
+    const samePlace = all.filter(v => v.x != null && v.y != null && Math.abs(v.x - fig.x) <= 4 && Math.abs(v.y - fig.y) <= 6);
+    const list = samePlace;
+    const texts = [...new Set(list.map(v => v.text).filter(Boolean))];
+    if (fig.type === 'text' && fig.text) texts.push(fig.text);
+    const uniqTexts = [...new Set(texts)];
+    const baseColor = COLORS.indexOf(fig.color);
+    const colors = [...new Set(list.map(v => v.color).filter(v => v != null))];
+    if (baseColor >= 0) colors.push(baseColor);
+    const uniqColors = [...new Set(colors)];
+    let options = [];
+    if (fig.type === 'text' && uniqTexts.length >= 2) {
+      for (const t of uniqTexts) {
+        const v = list.find(x => x.text === t);
+        const c = v && v.color != null ? v.color : (t === fig.text ? baseColor : null);
+        let col = c != null ? COLORS[c] : undefined;
+        if (!col && /^(ON|AUTO|SINGLE|BURST|NORMAL|VARY|CONST)/i.test(t) && !/^OFF/i.test(t)) col = 'green';
+        if (!col && /^OFF/i.test(t)) col = 'white';
+        options.push({ value: options.length, text: t, color: col });
+      }
+    } else if (uniqColors.length >= 2 && fig.type !== 'text') {
+      for (const c of uniqColors) options.push({ value: options.length, color: COLORS[c] });
+    }
+    if (options.length < 2) continue;
+    const label = fig.type === 'text' ? (labelFor(fig).replace(/ 颜色$/, '') + (labelFor(fig).endsWith('状态') ? '' : ' 状态')) : labelFor(fig);
+    states.push({ key: 'elf_' + fig.name.replace(/[^A-Za-z0-9_]/g, '_'), label, target: fig.name, options });
+  }
+  return { figs, states, variants, functionName: dominant, callCount: count, warnings };
 }
 
 RMU.extractDwarfFigures = extractDwarfFigures;

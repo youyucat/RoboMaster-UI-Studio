@@ -555,6 +555,28 @@ test('elf: DWARF 初始化绘制优先于启发式', () => {
   }
 });
 
+test('elf: DWARF 动态状态写入 C 状态面板', () => {
+  const old = RMU.extractDwarfFigures;
+  RMU.extractDwarfFigures = () => ({
+    figs: [{ name: 'sd1', type: 'text', x: 240, y: 700, fontSize: 15, text: 'OFF [RMB]', width: 2, color: 'white', layer: 8 }],
+    states: [{ key: 'elf_sd1', label: '摩擦轮 状态', target: 'sd1', options: [
+      { value: 0, text: 'ON [RMB]', color: 'green' },
+      { value: 1, text: 'OFF [RMB]', color: 'white' },
+    ] }],
+    functionName: 'ui_init', callCount: 1, warnings: [],
+  });
+  try {
+    const p = RMU.importElf(makeElfFixture(Buffer.from([1, 2, 3, 4]), true), 'states.elf');
+    assert.strictEqual(p.cLogic.fields.length, 1);
+    assert.strictEqual(p.cLogic.fields[0].label, '摩擦轮 状态');
+    const fig = p.frames.default[0];
+    assert.ok(fig.dyn && fig.dyn.enabled);
+    assert.ok(p.dynamic.signals.some(s => s.id === fig.dyn.signal));
+  } finally {
+    if (old) RMU.extractDwarfFigures = old; else delete RMU.extractDwarfFigures;
+  }
+});
+
 test('elf: 非 ELF 文件明确报错', () => {
   assert.throws(() => RMU.importElf(new Uint8Array([1, 2, 3, 4]), 'bad.elf'), /ELF/);
 });

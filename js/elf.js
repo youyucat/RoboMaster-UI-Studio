@@ -377,6 +377,10 @@ function importElf(input, filename) {
   project.robotSeason = 2027;
   project.bg = Object.assign({}, project.bg, { enabled: false, custom: null });
   const machine = MACHINES[elf.machine] || ('machine ' + elf.machine);
+  if (dwarf && dwarf.states && dwarf.states.length && RMU.applyCLogic) {
+    project.cLogic = { fields: dwarf.states };
+    RMU.applyCLogic(project, project.cLogic);
+  }
   project.meta = {
     teamName: '',
     source: String(filename || 'ELF'),
@@ -395,6 +399,7 @@ function importElf(input, filename) {
       runsFound: runs.length,
       dwarfFunction: dwarf && dwarf.functionName || '',
       dwarfCalls: dwarf && dwarf.callCount || 0,
+      states: dwarf && dwarf.states ? dwarf.states.length : 0,
       mode,
       warnings,
     },

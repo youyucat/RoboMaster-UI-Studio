@@ -429,6 +429,7 @@ function initSerialUI() {
   if (!modal) return;
   const logBox = $('#serialLog');
   const mini = $('#serialMini');
+  const miniStates = $('#serialMiniStates');
   const modeSel = $('#serialMode');
   const webFields = $('#serialWebFields');
   const virtualFields = $('#serialVirtualFields');
@@ -490,8 +491,71 @@ function initSerialUI() {
   }
   let replayToken = 0;
   let probeSeq = 0;
+  let elfSim = null;
+  function stateOptionLabel(o) {
+    if (o.text) return o.text;
+    if (o.label) return o.label;
+    const c = RMU.COLORS.find(x => x.key === o.color);
+    return c ? c.label : '状态';
+  }
+  function clearMiniStates() {
+    if (miniStates) miniStates.innerHTML = '';
+    elfSim = null;
+  }
+  function stateIndexFor(field, fig) {
+    if (!fig) return 0;
+    let idx = field.options.findIndex(o => (!o.text || o.text === fig.text) && (!o.color || o.color === fig.color));
+    return idx < 0 ? 0 : idx;
+  }
+  function feedElfState(field, value) {
+    if (!elfSim) return;
+    const idx = Number(value);
+    const opt = field.options[idx];
+    if (!opt) return;
+    const base = elfSim.project.frames.default.find(f => f.name === field.target);
+    if (!base) return;
+    const fig = Object.assign({}, base);
+    if (fig.type === 'text' && opt.text) fig.text = opt.text;
+    if (opt.color) fig.color = opt.color;
+    if (opt.geom) Object.assign(fig, opt.geom);
+    if (!session.mirroring) session.startMirror(true);
+    const frames = RMU.frameToSerialFrames([fig], Model.s.project.robotId, (elfSim.seq++) & 0xff);
+    for (const frame of frames) session.feed(frame);
+    appendLog('info', `模拟 0x0301 · ${field.label} → ${stateOptionLabel(opt)}`);
+  }
+  function renderMiniStates(project) {
+    if (!miniStates) return;
+    miniStates.innerHTML = '';
+    elfSim = null;
+    const fields = project && project.cLogic && project.cLogic.fields || [];
+    if (!fields.length) return;
+    elfSim = { project, fields, seq: 0 };
+    for (const field of fields.slice(0, 6)) {
+      const fig = project.frames.default.find(f => f.name === field.target);
+      const label = document.createElement('label');
+      const text = document.createElement('span');
+      text.textContent = field.label.replace(/\s*状态$/, '');
+      label.appendChild(text);
+      const sel = document.createElement('select');
+      sel.className = 'select';
+      field.options.forEach((o, i) => {
+        const op = document.createElement('option');
+        op.value = String(i);
+        op.textContent = stateOptionLabel(o);
+        sel.appendChild(op);
+      });
+      sel.value = String(stateIndexFor(field, fig));
+      sel.addEventListener('change', () => {
+        feedElfState(field, sel.value);
+        renderState();
+      });
+      label.appendChild(sel);
+      miniStates.appendChild(label);
+    }
+  }
   async function replayBytes(bytes, label) {
     if (!bytes || !bytes.length) throw new Error('没有可回放的字节');
+    clearMiniStates();
     if (session.mirroring) session.stopMirror();
     session.startMirror(true);
     const frames = split0301(bytes);
@@ -647,6 +711,7 @@ function initSerialUI() {
   }
   async function shutdown() {
     session.stopMirror();
+    clearMiniStates();
     await session.disconnect();
     modal.hidden = true;
     if (mini) mini.hidden = true;
@@ -718,6 +783,7 @@ function initSerialUI() {
   });
   bind('serialMiniStop', () => {
     session.stopMirror();
+    clearMiniStates();
     if (mini) mini.hidden = true;
     modal.hidden = false;
     renderState();
@@ -770,6 +836,7 @@ function initSerialUI() {
       const mode = (p._importInfo && p._importInfo.mode) || 'ELF';
       appendLog('info', `ELF 提取：${figs.length} 图 · ${mode}`);
       await replayBytes(bytes, file.name + ' · ELF');
+      renderMiniStates(p);
     } catch (err) {
       appendLog('error', 'ELF 回放失败: ' + (err && err.message || err));
     }
