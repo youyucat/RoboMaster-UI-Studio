@@ -111,6 +111,32 @@ try {
     return { deg: d.deg, button: !!document.querySelector('#toolGrid [data-tool="rotate"]') };
   });
   if (!turn.button || Math.abs(turn.deg - 360) > 2) throw new Error('360° rotate accumulation failed: ' + JSON.stringify(turn));
+
+  const ai = await page.evaluate(async () => {
+    if (!window.RMDesign) return { error: 'missing RMDesign' };
+    const before = window.Model.curFigs().length;
+    const state = window.RMDesign.state({ figures: false });
+    const out = await window.RMDesign.batch([
+      { command: 'add', args: { type: 'text', x: 700, y: 760, fontSize: 22, text: 'AI', color: 'cyan', layer: 5, width: 2 } },
+      { command: 'add', args: { type: 'int', x: 760, y: 760, fontSize: 22, value: 7, color: 'green', layer: 5, width: 2 } },
+    ]);
+    const after = window.Model.curFigs().length;
+    const undo = window.RMDesign.undo();
+    const restored = window.Model.curFigs().length;
+    const c = window.RMDesign.export('c');
+    return {
+      api: window.RMDesign.version,
+      apiButton: !!document.querySelector('#btnAI'),
+      stateOk: state.apiVersion === window.RMDesign.version && Array.isArray(state.validation.items),
+      added: out.length,
+      countOk: after === before + 2 && restored === before,
+      cOk: c.ok && !!c.files['rm_ui.c'],
+      presets: window.RMDesign.presets().length,
+    };
+  });
+  if (ai.error || ai.added !== 2 || !ai.stateOk || !ai.countOk || !ai.cOk || !ai.apiButton || ai.presets < 10) {
+    throw new Error('AI design API failed: ' + JSON.stringify(ai));
+  }
   if (errors.length) throw new Error('page errors: ' + errors.join(' | '));
   console.log(`PASS e2e: template ${info.figs} figs · mixed/payload/native C · transform=${info.transform.handles} handles · manifest=${info.manifest}`);
 } finally {

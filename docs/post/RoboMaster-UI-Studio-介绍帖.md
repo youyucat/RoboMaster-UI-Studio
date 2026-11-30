@@ -341,6 +341,31 @@ C/ELF 会解析成图形，先弹出分类确认框，再保存到当前工程�
 
 ---
 
+### 3.11 让 AI 直接参与设计
+
+顶栏新增 **AI** 接口面板：AI 可以读取当前画布、批量添加/修改图形、套组件、旋转缩放、对齐、绑动态、校验协议，甚至导出 C；不需要人工一步步点按钮。
+
+浏览器内的 AI（控制台、Playwright、浏览器 Agent）直接调用 `window.RMDesign`：
+
+```js
+await RMDesign.state()
+await RMDesign.preset('hp-bar', { x: 660, y: 940 })
+await RMDesign.batch([
+  { command: 'add', args: { type: 'text', x: 660, y: 700, fontSize: 24, text: 'HEAT', color: 'orange', layer: 5 } },
+  { command: 'add', args: { type: 'int', x: 800, y: 700, fontSize: 24, value: 42, color: 'orange', layer: 5 } },
+])
+await RMDesign.export('c', { mode: 'mixed' })
+```
+
+外部 AI / 脚本可以启动本地网桥，用 HTTP 发送同一套命令：
+
+```bash
+node tools/ai-bridge.js
+curl -X POST http://127.0.0.1:8770/command   -H "Content-Type: application/json"   -d '{"command":"state"}'
+```
+
+面板里有“复制 AI 提示词”“复制 API 说明”“插入 AI 示例”。所有写操作进入同一撤销栈，`batch` 整批只占一步撤销；命令说明、图形字段、示例和安全边界见仓库 `docs/AI_API.md`。网桥只监听 `127.0.0.1`，不会把设计工程暴露到局域网。
+
 ## 四、仿真教程：把自己的工程放进去跑
 
 仿真器不是“只播放设计器自己生成的图”。它按 0x0301 解码，所以别人的 C 工程、ELF、串口抓包、`.bin`、Hex 都可以进来。

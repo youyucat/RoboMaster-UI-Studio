@@ -3027,6 +3027,88 @@ setInterval(() => {
   $('#zoomLabel').textContent = Math.round(View.zoom * 100) + '%';
 }, 300);
 
+/* ============ AI 设计接口 ============ */
+function aiPromptText() {
+  return [
+    '你是 RoboMaster UI-Studio 的 AI 客户端 UI 设计师。',
+    '优先通过接口操作当前画布，不要凭空猜当前状态。',
+    '',
+    '页面内 API: window.RMDesign.execute(command, args)',
+    '本地网桥: POST http://127.0.0.1:8770/command {"command":"...","args":{...}}',
+    '先调用 state 查看当前帧、图形、选中、信号和校验结果。',
+    '批量修改用 batch，整批只占一步撤销；先 state，再 batch，最后 state 复核。',
+    '坐标：1920×1080，原点左下，Y 向上；每层建议 ≤7 图；字符 ≤30B ASCII。',
+    '组件库优先用 preset：{id, params}，例如 hp-bar / power-bar / heat-bar / crosshair。',
+    '变换：transform {type:"rotate",deg} / {type:"flip",axis:"h"|"v"} / {type:"scale",sx,sy}。',
+    '可用命令: state, add, update, remove, select, preset, presets, move, transform, align, frame, addFrame, setMeta, setRobot, signals, setSignals, bind, unbind, validate, export(format:json/rmui/bin/c/png), batch, undo, redo。',
+    '完整 schema: RMDesign.describe() 或 GET http://127.0.0.1:8770/schema。',
+    '不要删除已有图形，除非用户明确要求；不要改动工程署名。',
+  ].join('\n');
+}
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(label || '已复制', 'info');
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast(label || '已复制', 'info'); }
+    catch (_) { toast('复制失败，请手动选择文本', 'error'); }
+    ta.remove();
+  }
+}
+function renderAIState() {
+  if (!window.RMDesign) return;
+  const st = RMDesign.bridgeStatus();
+  const el = $('#aiBridgeState');
+  const connect = $('#aiBridgeConnect');
+  const disconnect = $('#aiBridgeDisconnect');
+  if (!el) return;
+  const text = st.state === 'connected' ? '网桥已连接' : st.state === 'connecting' ? '连接中…' : st.state === 'error' ? '网桥连接失败' : '未连接网桥';
+  el.textContent = text;
+  el.classList.toggle('ok', st.state === 'connected');
+  if (connect) connect.hidden = st.state === 'connected' || st.state === 'connecting';
+  if (disconnect) disconnect.hidden = st.state !== 'connected';
+  const hint = $('#aiBridgeHint');
+  if (hint && st.state === 'connected') hint.textContent = '已连接。外部 AI 现在可以 POST http://127.0.0.1:8770/command。';
+  else if (hint && st.state === 'connecting') hint.textContent = '正在连接本地网桥…';
+  else if (hint && st.state === 'error') hint.textContent = '连接失败：确认 node tools/ai-bridge.js 正在运行，地址和端口一致。';
+  else if (hint) hint.innerHTML = '先在项目目录运行 <code>node tools/ai-bridge.js</code>，再点连接。网桥只监听 127.0.0.1。';
+}
+function openAIModal() {
+  $('#aiPrompt').textContent = aiPromptText();
+  renderAIState();
+  openModal('#modalAI');
+}
+$('#btnAI')?.addEventListener('click', openAIModal);
+$('#aiCopyPrompt')?.addEventListener('click', () => copyText(aiPromptText(), 'AI 提示词已复制'));
+$('#aiCopyApi')?.addEventListener('click', () => {
+  const schema = window.RMDesign ? RMDesign.describe() : { error: 'RMDesign 未加载' };
+  copyText(JSON.stringify(schema, null, 2), 'API 说明已复制');
+});
+$('#aiCopyBridgeCmd')?.addEventListener('click', () => copyText('node tools/ai-bridge.js', '启动命令已复制'));
+$('#aiBridgeConnect')?.addEventListener('click', () => {
+  if (!window.RMDesign) { toast('AI 接口未加载', 'error'); return; }
+  const url = $('#aiBridgeUrl').value.trim() || 'ws://127.0.0.1:8770/ws';
+  try { RMDesign.connectBridge(url); } catch (e) { toast(e.message, 'error'); }
+});
+$('#aiBridgeDisconnect')?.addEventListener('click', () => { if (window.RMDesign) RMDesign.disconnectBridge(); });
+$('#aiFitDemo')?.addEventListener('click', async () => {
+  if (!window.RMDesign) return;
+  try {
+    const res = await RMDesign.batch([
+      { command: 'add', args: { type: 'text', x: 700, y: 760, fontSize: 22, text: 'AI DEMO', color: 'cyan', layer: 5, width: 2 } },
+      { command: 'add', args: { type: 'int', x: 700, y: 720, fontSize: 30, value: 42, color: 'green', layer: 5, width: 2 } },
+    ]);
+    toast(`已插入 AI 示例 ${res.length} 个对象，可 Ctrl+Z 撤销`, 'info');
+    closeModal('#modalAI');
+  } catch (e) { toast('插入失败: ' + e.message, 'error'); }
+});
+if (window.RMDesign) {
+  RMDesign.onBridgeStatus = renderAIState;
+  $('#aiPrompt').textContent = aiPromptText();
+}
+
 /* ============ 键盘 ============ */
 let nudgeTimer = null;
 let nudgeStarted = false;

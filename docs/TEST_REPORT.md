@@ -136,8 +136,11 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | 工程模板 | PASS：步兵基础 HUD 生成 26 图、准星/血量/功率/热量/弹量，默认信号并入 |
 | PWA 安装/缓存 | PASS：manifest + sw 注册成功，scope `/`，缓存 `rmui-v20261130dq`，controller=true |
 | C 后端导出 | PASS：raw/payload/native 三种 `rm_ui.h` 均带正确 `RM_UI_BACKEND`，gcc 编译通过 |
+| AI 设计 API | PASS：state/add/batch/undo/export 浏览器调用，batch 一步撤销 |
+| AI 本地网桥 | PASS：HTTP `/command` state/batch/preset；未连接页面时 503；只监听 127.0.0.1 |
+| AI 接口面板 | PASS：打开/复制提示词/连接网桥/断开/插入示例无控制台异常 |
 | GitHub Actions | PASS：`test.yml` 在 push/PR 执行 Node 回归 + Playwright E2E |
-| Playwright E2E | PASS：模板 26 图、mixed/payload/native C 生成、manifest 存在 |
+| Playwright E2E | PASS：模板 26 图、mixed/payload/native C、9 手柄变换/360° 累计、AI API batch/undo/export、manifest 存在 |
 | 1280×560 布局 | PASS，操作栏与弹窗无横向溢出 |
 | 控制台未捕获异常 | 0（测试路径） |
 

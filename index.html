@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130eb">
+<link rel="stylesheet" href="css/style.css?v=20261130ec">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -93,6 +93,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
     </div>
   </div>
   <button class="tool-action" id="btnSerial" title="串口闭环与协议自检">串口</button>
+  <button class="tool-action" id="btnAI" title="AI 设计接口：window.RMDesign / 本地 HTTP 网桥">AI</button>
   <button class="tool-action" id="btnHelp" title="协议与操作说明 (F1)">帮助</button>
   <span class="toolbar-sep"></span>
   <button class="tool-action" id="btnUndo" title="撤销 (Ctrl+Z)">撤销</button>
@@ -416,6 +417,73 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   <button class="btn btn-sm" id="serialMiniOpen">面板</button>
 </div>
 
+<!-- AI 设计接口 -->
+<div class="modal-backdrop" id="modalAI" hidden>
+  <div class="modal modal-ai" role="dialog" aria-modal="true" aria-label="AI 设计接口">
+    <header class="modal-head">
+      <h2>AI 设计接口 <span class="serial-state" id="aiBridgeState">未连接网桥</span></h2>
+      <div class="modal-head-actions">
+        <button class="btn btn-sm" id="aiCopyPrompt">复制 AI 提示词</button>
+        <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="modal-body ai-body">
+      <p class="serial-hint">AI 可以直接查询和修改当前画布：读状态、批量加图形、套组件、旋转/缩放/对齐、绑动态、校验、导出 C。所有写操作进入同一撤销栈；<b>batch</b> 整批只占一步撤销。</p>
+      <div class="ai-grid">
+        <section class="serial-section">
+          <h3>方式 A · 页面内 API</h3>
+          <p class="serial-hint">浏览器控制台、Playwright、浏览器 AI 直接调用 <code>window.RMDesign</code>。</p>
+          <pre class="ai-code" id="aiApiSample">await RMDesign.state()
+await RMDesign.add({ type:'line', x:100, y:100, x2:300, y2:300, color:'cyan', layer:1 })
+await RMDesign.preset('hp-bar', { x:660, y:940 })
+await RMDesign.batch([
+  { command:'add', args:{ type:'text', x:660, y:700, fontSize:24, text:'HEAT', color:'orange', layer:5 } },
+  { command:'add', args:{ type:'int', x:800, y:700, fontSize:24, value:42, color:'orange', layer:5 } }
+])
+await RMDesign.transform('selected', { type:'rotate', deg:90 })</pre>
+          <div class="serial-actions">
+            <button class="btn btn-sm" id="aiCopyApi">复制 API 说明</button>
+            <button class="btn btn-sm" id="aiFitDemo">插入 AI 示例</button>
+          </div>
+        </section>
+        <section class="serial-section">
+          <h3>方式 B · 本地网桥</h3>
+          <label class="serial-field"><span>地址</span>
+            <input class="serial-input" id="aiBridgeUrl" type="text" value="ws://127.0.0.1:8770/ws" spellcheck="false">
+          </label>
+          <div class="serial-actions">
+            <button class="btn btn-primary" id="aiBridgeConnect">连接 AI 网桥</button>
+            <button class="btn" id="aiBridgeDisconnect" hidden>断开</button>
+          </div>
+          <p class="serial-hint" id="aiBridgeHint">先在项目目录运行 <code>node tools/ai-bridge.js</code>，再点连接。网桥只监听 127.0.0.1。</p>
+          <div class="serial-actions">
+            <button class="btn btn-sm" id="aiCopyBridgeCmd">复制启动命令</button>
+          </div>
+        </section>
+      </div>
+      <section class="ai-section">
+        <h3>外部 AI / 脚本调用</h3>
+        <pre class="ai-code">curl -X POST http://127.0.0.1:8770/command \
+  -H "Content-Type: application/json" \
+  -d '{"command":"state"}'
+
+# 例：批量加两个对象（原子操作）
+curl -X POST http://127.0.0.1:8770/command \
+  -H "Content-Type: application/json" \
+  -d '{"command":"batch","args":{"commands":[
+    {"command":"add","args":{"type":"text","x":660,"y":700,"fontSize":24,"text":"HEAT","color":"orange","layer":5}},
+    {"command":"add","args":{"type":"int","x":800,"y":700,"fontSize":24,"value":42,"color":"orange","layer":5}}
+  ]}}'</pre>
+        <p class="serial-hint">命令：<code>state</code> <code>add</code> <code>update</code> <code>remove</code> <code>preset</code> <code>transform</code> <code>align</code> <code>bind</code> <code>validate</code> <code>export</code> <code>batch</code> <code>undo</code>。<code>GET /schema</code> 返回完整 JSON 说明。</p>
+      </section>
+      <section class="ai-section">
+        <h3>给 AI 的提示词</h3>
+        <pre class="ai-code ai-prompt" id="aiPrompt"></pre>
+      </section>
+    </div>
+  </div>
+</div>
+
 <!-- 工程模板 -->
 <div class="modal-backdrop" id="modalTemplate" hidden>
   <div class="modal modal-credit" role="dialog" aria-modal="true" aria-label="工程模板">
@@ -593,20 +661,21 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130eb"></script>
-<script src="js/transform.js?v=20261130eb"></script>
-<script src="js/dynamic.js?v=20261130eb"></script>
-<script src="js/codegen.js?v=20261130eb"></script>
-<script src="js/projects.js?v=20261130eb"></script>
-<script src="js/model.js?v=20261130eb"></script>
-<script src="js/view.js?v=20261130eb"></script>
-<script src="js/presets.js?v=20261130eb"></script>
-<script src="js/shared.js?v=20261130eb"></script>
-<script src="js/clogic.js?v=20261130eb"></script>
-<script src="js/cimport.js?v=20261130eb"></script>
-<script src="js/main.js?v=20261130eb"></script>
-<script src="js/serial.js?v=20261130eb"></script>
-<script src="js/elf.js?v=20261130eb"></script>
-<script src="js/elfdwarf.js?v=20261130eb"></script>
+<script src="js/protocol.js?v=20261130ec"></script>
+<script src="js/transform.js?v=20261130ec"></script>
+<script src="js/dynamic.js?v=20261130ec"></script>
+<script src="js/codegen.js?v=20261130ec"></script>
+<script src="js/projects.js?v=20261130ec"></script>
+<script src="js/model.js?v=20261130ec"></script>
+<script src="js/view.js?v=20261130ec"></script>
+<script src="js/presets.js?v=20261130ec"></script>
+<script src="js/shared.js?v=20261130ec"></script>
+<script src="js/clogic.js?v=20261130ec"></script>
+<script src="js/cimport.js?v=20261130ec"></script>
+<script src="js/ai-api.js?v=20261130ec"></script>
+<script src="js/main.js?v=20261130ec"></script>
+<script src="js/serial.js?v=20261130ec"></script>
+<script src="js/elf.js?v=20261130ec"></script>
+<script src="js/elfdwarf.js?v=20261130ec"></script>
 </body>
 </html>

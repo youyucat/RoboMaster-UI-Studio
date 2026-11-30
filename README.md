@@ -259,6 +259,29 @@ node tools/vserial-bridge.js
 
 **协议自检**用当前帧 + 固定样例，整包和逐字节喂同一解码器，核对 CRC、包数、图形数、文本。
 
+## AI 设计接口
+
+顶栏 **AI** 打开接口面板。AI 可以直接读取画布、批量加图形、套组件、变换、排布、绑动态、校验和导出；所有写操作进入同一撤销栈，`batch` 整批只占一步撤销。
+
+```js
+await RMDesign.state()
+await RMDesign.preset('hp-bar', { x: 660, y: 940 })
+await RMDesign.batch([
+  { command: 'add', args: { type: 'text', x: 660, y: 700, fontSize: 24, text: 'HEAT', color: 'orange', layer: 5 } },
+  { command: 'add', args: { type: 'int', x: 800, y: 700, fontSize: 24, value: 42, color: 'orange', layer: 5 } },
+])
+await RMDesign.export('c', { mode: 'mixed' })
+```
+
+外部 AI / 脚本可启动本地网桥，通过 HTTP 调用同一套命令：
+
+```bash
+node tools/ai-bridge.js
+curl -X POST http://127.0.0.1:8770/command   -H "Content-Type: application/json"   -d '{"command":"state"}'
+```
+
+网桥只监听 `127.0.0.1`；网页顶栏 **AI → 连接 AI 网桥** 后生效。完整命令、图形字段、示例和安全说明见 [docs/AI_API.md](docs/AI_API.md)。
+
 ## C 代码生成（v0.0.1）
 
 ### 三种模式
@@ -382,7 +405,7 @@ name[3] | operate(3) | type(3) | layer(4) | color(4) | a(9) | b(9)
 ## 测试与质量
 
 - Node 回归 **35/35**：拆包/文本包、CRC、逐字节流、动态、`.rmui`、兵种、C 导入、ELF/DWARF、录制、时间线、三后端、缩放/旋转/翻转
-- Playwright Chromium E2E：模板 26 图、混合/payload/native C、manifest
+- Playwright Chromium E2E：模板 26 图、混合/payload/native C、9 手柄变换、AI API 批量/导出
 - GCC：三模式 × 三后端 `-Wall -Wextra -Werror` 全部通过
 - 浏览器回归：绘制、多选、图层拖拽、F2、动态播放、C 编辑器、串口自检、虚拟串口、RoboGrinder 34 图/7 状态、ELF 20 图、PNG/SVG、PWA
 - GitHub Actions：push/PR 自动跑 Node + E2E
@@ -415,6 +438,7 @@ js/codegen.js           C 代码生成（v0.0.1）
 js/model.js             工程状态 / 撤销 / 自动保存 / 校验
 js/view.js              仿真画布与编辑交互
 js/transform.js         缩放/旋转/翻转与协议几何烘焙
+js/ai-api.js            AI 设计 API / 本地网桥客户端
 js/presets.js           44 个预设组件
 js/projects.js          多工程存储
 js/cimport.js           C 反向导入
@@ -426,9 +450,10 @@ js/main.js              装配、菜单、导出、组件库
 tools/vserial-bridge.js 虚拟串口网桥
 tools/vserial-send.js   .bin 发送器
 tools/vserial_tcp.h     C socket 发送头文件
+tools/ai-bridge.js      AI 设计接口 HTTP/WS 网桥
 tests/run.js            Node 回归
 tests/e2e.mjs           Playwright 冒烟
-docs/                   设计/测试/导入说明
+docs/                   设计/测试/导入/AI 接口说明
 docs/post/              图文教程与截图
 shared/                 可选公共组件库
 ```
