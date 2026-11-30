@@ -867,10 +867,11 @@ $('#logicPlay')?.addEventListener('click', () => {
 
 /* ---- C 状态模拟: 选择导入 C 里的 app.* 模式 ---- */
 function cLogicSignalId(field) {
-  return 'cimp_' + String(field.key || '').replace(/[^A-Za-z0-9_]/g, '_');
+  return 'cimp_' + String(field.key || '').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 18);
 }
 function cLogicOptionLabel(o) {
   if (o.text) return o.text;
+  if (o.label) return o.label;
   const c = RMU.COLORS.find(x => x.key === o.color);
   return c ? c.label : '状态';
 }
@@ -910,6 +911,7 @@ function renderCLogicBody() {
         const o = field.options[Number(sel.value)];
         if (fig.type === 'text' && o.text) fig.text = o.text;
         if (o.color) fig.color = o.color;
+        if (o.geom) Object.assign(fig, o.geom);
       }
       Model.scheduleSave();
       Model.emit({ meta: true, changed: true });

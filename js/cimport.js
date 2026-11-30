@@ -27,9 +27,25 @@ function bitsSigned(c, d, e) {
 }
 
 function matchingBrace(text, open) {
-  let depth = 0;
+  let depth = 0, quote = '', lineComment = false, blockComment = false;
   for (let i = open; i < text.length; i++) {
-    const ch = text[i];
+    const ch = text[i], nx = text[i + 1];
+    if (lineComment) {
+      if (ch === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (ch === '*' && nx === '/') { blockComment = false; i++; }
+      continue;
+    }
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '/' && nx === '/') { lineComment = true; i++; continue; }
+    if (ch === '/' && nx === '*') { blockComment = true; i++; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
     if (ch === '{') depth++;
     else if (ch === '}') {
       depth--;
@@ -129,7 +145,30 @@ function parseInitBody(body, frameKey, textArrays) {
 
 
 function stripCComments(s) {
-  return String(s || '').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+  s = String(s || '');
+  let out = '', quote = '', line = false, block = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i], nx = s[i + 1];
+    if (line) {
+      if (ch === '\n') { line = false; out += '\n'; }
+      continue;
+    }
+    if (block) {
+      if (ch === '*' && nx === '/') { block = false; i++; }
+      continue;
+    }
+    if (quote) {
+      out += ch;
+      if (ch === String.fromCharCode(92) && i + 1 < s.length) { out += s[++i]; continue; }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '/' && nx === '/') { line = true; i++; continue; }
+    if (ch === '/' && nx === '*') { block = true; i++; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; out += ch; continue; }
+    out += ch;
+  }
+  return out;
 }
 
 function parseMacros(text) {
@@ -138,7 +177,7 @@ function parseMacros(text) {
   let m;
   while ((m = re.exec(text))) {
     const name = m[1];
-    if (/^(__|RM_UI_|UI_)/.test(name)) continue;
+    if (/^__/.test(name)) continue;
     const val = stripCComments(m[2]).trim();
     if (val) macros.set(name, val);
   }
@@ -174,6 +213,19 @@ function initFunctionBodies(text) {
   let m;
   while ((m = re.exec(text))) {
     if (!/init/i.test(m[1])) continue;
+    const open = text.indexOf('{', m.index);
+    const end = matchingBrace(text, open);
+    if (end < 0) continue;
+    out.push(text.slice(open + 1, end));
+  }
+  return out;
+}
+
+function allFunctionBodies(text) {
+  const out = [];
+  const re = /void\s+([A-Za-z_]\w*)\s*\([^)]*\)\s*\{/g;
+  let m;
+  while ((m = re.exec(text))) {
     const open = text.indexOf('{', m.index);
     const end = matchingBrace(text, open);
     if (end < 0) continue;
@@ -252,6 +304,8 @@ function genericFigure(rec, figs) {
   } else if (type === 'text') {
     fig.fontSize = f.fontSize != null ? f.fontSize : (f.font_size || 20);
     fig.text = String(rec.text || f.text || '').slice(0, RMU.LIMITS.textMax);
+    /* 裁判系统客户端按等宽字符格排版，导入工程保留这个特征来对齐状态框 */
+    fig.cell = true;
   }
   return fig;
 }
@@ -380,9 +434,196 @@ function unquote(s) {
 }
 
 
+function braceBlocks(src) {
+  const stack = [];
+  const blocks = [];
+  let quote = '';
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (quote) {
+      if (ch === String.fromCharCode(92)) { i++; continue; }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '{') stack.push(i);
+    else if (ch === '}' && stack.length) blocks.push({ open: stack.pop(), close: i });
+  }
+  return blocks;
+}
+
+function innermostBlock(blocks, pos) {
+  let best = null;
+  for (const b of blocks) {
+    if (b.open < pos && pos < b.close && (!best || b.open > best.open)) best = b;
+  }
+  return best;
+}
+
+function shortStateLabels(names) {
+  if (names.length < 2) return names.slice();
+  const tokenize = s => s.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+|[^A-Za-z\d]+/g) || [s];
+  const lists = names.map(tokenize);
+  let k = 0;
+  while (lists.every(t => t.length > k + 1 && t[k] === lists[0][k])) k++;
+  if (k > 0) return lists.map(t => t.slice(k).join(''));
+  return names.slice();
+}
+
+function geoFieldLabel(varName) {
+  let s = String(varName || '').split('.').pop().replace(/^ui_/, '').replace(/_sts$/, '').replace(/_coord$/, '');
+  const map = { cv: 'CV', ammoBox: '弹舱', ammo: '弹舱', chassis: '底盘', spin: '小陀螺', gun: '枪管', feedback: '反馈' };
+  const parts = s.split('_').filter(Boolean).map(p => map[p] || p);
+  return (parts.join(' ') || s) + ' 状态';
+}
+
+/* 识别 C 里的状态机：if/else 分支给枚举变量赋值时，同步更新坐标数组。
+ * 典型写法：ui.ui_cv_sts = cvLOCK; ui.box_cv_sts_coord[0] = ...; */
+function collectGeometryStates(src, macros) {
+  const blocks = braceBlocks(src);
+  const states = [];
+  const arrs = [];
+  const stateRe = /\b([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+)\s*=\s*([A-Za-z_]\w*)\s*;/g;
+  const arrRe = /\b([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+)\s*\[\s*(\d+)\s*\]\s*=\s*([^;]+);/g;
+  let m;
+  while ((m = stateRe.exec(src))) {
+    states.push({ pos: m.index, varName: m[1].replace(/\s+/g, ''), constName: m[2] });
+  }
+  while ((m = arrRe.exec(src))) {
+    arrs.push({ pos: m.index, base: m[1].replace(/\s+/g, ''), index: Number(m[2]), expr: m[3].trim() });
+  }
+  states.sort((a, b) => a.pos - b.pos);
+  const grouped = new Map();
+  for (let i = 0; i < states.length; i++) {
+    const st = states[i];
+    const block = innermostBlock(blocks, st.pos);
+    const blockEnd = block ? block.close : src.length;
+    let rangeEnd = blockEnd;
+    for (let j = i + 1; j < states.length; j++) {
+      if (states[j].pos >= blockEnd) break;
+      if (innermostBlock(blocks, states[j].pos) === block) { rangeEnd = states[j].pos; break; }
+    }
+    const byBase = new Map();
+    for (const a of arrs) {
+      if (a.pos <= st.pos || a.pos >= rangeEnd) continue;
+      if (innermostBlock(blocks, a.pos) !== block) continue;
+      if (!byBase.has(a.base)) byBase.set(a.base, {});
+      byBase.get(a.base)[a.index] = a.expr;
+    }
+    if (!byBase.size) continue;
+    if (!grouped.has(st.varName)) grouped.set(st.varName, new Map());
+    const baseMap = grouped.get(st.varName);
+    for (const [base, values] of byBase) {
+      if (!baseMap.has(base)) baseMap.set(base, []);
+      const list = baseMap.get(base);
+      const key = JSON.stringify(values);
+      if (!list.some(o => o.constName === st.constName && o.key === key)) {
+        list.push({ constName: st.constName, key, values });
+      }
+    }
+  }
+  const out = new Map();
+  for (const [varName, baseMap] of grouped) {
+    for (const [base, rawOptions] of baseMap) {
+      if (rawOptions.length < 2) continue;
+      const labels = shortStateLabels(rawOptions.map(o => o.constName));
+      const options = rawOptions.map((o, i) => ({ label: labels[i], values: o.values }));
+      const prev = out.get(base);
+      if (!prev || options.length > prev.options.length) out.set(base, { stateVar: varName, options });
+    }
+  }
+  return out;
+}
+
+function geoBaseOf(expr, geoStates) {
+  const names = new Set();
+  for (const m of String(expr || '').matchAll(/\b([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+)\s*\[\s*\d+\s*\]/g)) {
+    names.add(m[1].replace(/\s+/g, ''));
+  }
+  for (const n of names) if (geoStates.has(n)) return n;
+  return null;
+}
+
+function resolveGeomExpr(expr, base, values, macros) {
+  const s = String(expr || '');
+  const parts = base.split('.');
+  let out = '', i = 0;
+  while (i < s.length) {
+    const idx = s.indexOf(parts[0], i);
+    if (idx < 0) { out += s.slice(i); break; }
+    let j = idx, ok = true;
+    for (let p = 0; p < parts.length; p++) {
+      if (p > 0) {
+        while (/\s/.test(s[j] || '')) j++;
+        if (s[j] !== '.') { ok = false; break; }
+        j++;
+        while (/\s/.test(s[j] || '')) j++;
+      }
+      if (!s.startsWith(parts[p], j)) { ok = false; break; }
+      j += parts[p].length;
+    }
+    if (!ok) { out += s.slice(i, idx + 1); i = idx + 1; continue; }
+    let k = j;
+    while (/\s/.test(s[k] || '')) k++;
+    if (s[k] !== '[') { out += s.slice(i, idx + 1); i = idx + 1; continue; }
+    k++;
+    while (/\s/.test(s[k] || '')) k++;
+    let ns = '';
+    while (/[0-9]/.test(s[k] || '')) { ns += s[k]; k++; }
+    while (/\s/.test(s[k] || '')) k++;
+    if (s[k] !== ']' || !ns) { out += s.slice(i, idx + 1); i = idx + 1; continue; }
+    k++;
+    const val = values[Number(ns)];
+    out += s.slice(i, idx) + (val != null ? '(' + val + ')' : s.slice(idx, k));
+    i = k;
+  }
+  return evalExpr(out, macros);
+}
+
+function geometryFieldFor(fig, geomExprs, geoStates, macros) {
+  if (!geomExprs) return null;
+  const bases = new Set();
+  for (const k of Object.keys(geomExprs)) {
+    const b = geoBaseOf(geomExprs[k], geoStates);
+    if (b) bases.add(b);
+  }
+  if (bases.size !== 1) return null;
+  const base = [...bases][0];
+  const info = geoStates.get(base);
+  const keys = Object.keys(geomExprs);
+  const options = [];
+  for (const opt of info.options) {
+    const geom = {};
+    let ok = true;
+    for (const k of keys) {
+      const v = resolveGeomExpr(geomExprs[k], base, opt.values, macros);
+      if (!Number.isFinite(v)) { ok = false; break; }
+      geom[k] = v;
+    }
+    if (ok) options.push({ value: options.length, label: opt.label, geom });
+  }
+  if (options.length < 2) return null;
+  const safe = base.replace(/[^A-Za-z0-9_]/g, '_');
+  const target = String(fig.name || '').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 8);
+  return {
+    key: 'geo_' + target + '_' + safe.slice(-3),
+    label: geoFieldLabel(info.stateVar),
+    target: fig.name,
+    options,
+  };
+}
+
+function geomDirectScore(exprs) {
+  let n = 0;
+  for (const e of Object.values(exprs || {})) {
+    if (/^[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*\s*\[\s*\d+\s*\]$/.test(String(e).trim())) n++;
+  }
+  return n;
+}
+
 function collectCallStates(src, macros) {
   const map = new Map();
-  const callRe = /\b([A-Za-z_]\w*_draw)\s*\(/g;
+  const callRe = /\b([A-Za-z_]\w*_draw)\s*\(/gi;
   let m;
   while ((m = callRe.exec(src))) {
     const fn = m[1].toLowerCase();
@@ -456,10 +697,14 @@ function parseCallProject(text, filename) {
   for (const m of src.matchAll(/(?:static\s+)?(?:const\s+)?(?:u?int\d*_t|unsigned|int|long)\s+(\w+)\s*\[[^\]]*\]\s*=\s*\{([^}]*)\}/g)) {
     arrays.set(m[1], m[2].split(',').map(x => cint(x)));
   }
-  const bodies = initFunctionBodies(src);
-  if (!bodies.length) throw new Error('未找到 UI 初始化函数');
+  const bodies = allFunctionBodies(src);
+  if (!bodies.length) throw new Error('未找到 C 函数体');
   const stringVars = new Map();
+  const seenTargets = new Set();
   const figs = [];
+  const geoStates = collectGeometryStates(src, macros);
+  const geoFieldMap = new Map();
+  const callColors = new Map();
   const num = expr => {
     let e = String(expr == null ? '0' : expr).trim();
     e = e.replace(/([A-Za-z_]\w*)\s*\[\s*(\d+)\s*\]/g, (all, name, idx) => {
@@ -482,7 +727,7 @@ function parseCallProject(text, filename) {
     });
   };
   for (const body of bodies) {
-    const callRe = /\b([A-Za-z_]\w*(?:_draw|status_text))\s*\(/g;
+    const callRe = /\b([A-Za-z_]\w*(?:_draw|status_text))\s*\(/gi;
     let m;
     while ((m = callRe.exec(body))) {
       const open = body.indexOf('(', m.index);
@@ -498,22 +743,27 @@ function parseCallProject(text, filename) {
         continue;
       }
       if (!fn.includes('_draw')) continue;
-      let type = '', fields = {}, text = '';
+      let type = '', fields = {}, text = '', geomExprs = null;
       if (fn.includes('line')) {
         type = 'line';
         fields = { type: 0, width: num(args[5]), x: num(args[6]), y: num(args[7]), x2: num(args[8]), y2: num(args[9]) };
+        geomExprs = { x: args[6], y: args[7], x2: args[8], y2: args[9] };
       } else if (fn.includes('rectangle') || fn.includes('rect')) {
         type = 'rect';
         fields = { type: 1, width: num(args[5]), x: num(args[6]), y: num(args[7]), x2: num(args[8]), y2: num(args[9]) };
+        geomExprs = { x: args[6], y: args[7], x2: args[8], y2: args[9] };
       } else if (fn.includes('circle')) {
         type = 'round';
         fields = { type: 2, width: num(args[5]), x: num(args[6]), y: num(args[7]), r: num(args[8]) };
+        geomExprs = { x: args[6], y: args[7], r: args[8] };
       } else if (fn.includes('oval') || fn.includes('ellipse')) {
         type = 'ellipse';
         fields = { type: 3, width: num(args[5]), x: num(args[6]), y: num(args[7]), rx: num(args[8]), ry: num(args[9]) };
+        geomExprs = { x: args[6], y: args[7], rx: args[8], ry: args[9] };
       } else if (fn.includes('arc')) {
         type = 'arc';
         fields = { type: 4, a0: num(args[5]), a1: num(args[6]), width: num(args[7]), x: num(args[8]), y: num(args[9]), rx: num(args[10]), ry: num(args[11]) };
+        geomExprs = { x: args[8], y: args[9], rx: args[10], ry: args[11] };
       } else if (fn.includes('float') || fn.includes('double')) {
         type = 'float';
         fields = { type: 5, fontSize: num(args[5]), width: num(args[7]), x: num(args[8]), y: num(args[9]), number: num(args[10]) };
@@ -522,12 +772,35 @@ function parseCallProject(text, filename) {
         fields = { type: 6, fontSize: num(args[5]), width: num(args[6]), x: num(args[7]), y: num(args[8]), number: num(args[9]) };
       } else if (fn.includes('char') || fn.includes('text') || fn.includes('string')) {
         type = 'text';
-        fields = { type: 7, fontSize: num(args[5]), width: num(args[6]), x: num(args[7]), y: num(args[8]) };
-        text = textValue(args[9] || '""', args.slice(10));
+        const extraDigit = !fn.includes('referee_ui_char') && args.length >= 11;
+        const wi = extraDigit ? 7 : 6, xi = extraDigit ? 8 : 7, yi = extraDigit ? 9 : 8, fi = extraDigit ? 10 : 9;
+        fields = { type: 7, fontSize: num(args[5]), width: num(args[wi]), x: num(args[xi]), y: num(args[yi]) };
+        text = textValue(args[fi] || '""', args.slice(fi + 1));
       } else continue;
       const layer = num(args[3]);
       const color = num(args[4]);
       const label = unquote(args[1]) || ('call_' + figs.length);
+      if (type !== 'text' && type !== 'int' && type !== 'float') {
+        const ck = COLORS[num(args[4])] || null;
+        if (ck) {
+          if (!callColors.has(label)) callColors.set(label, []);
+          const list = callColors.get(label);
+          if (!list.includes(ck)) list.push(ck);
+        }
+      }
+      if (seenTargets.has(label)) {
+        const existing = figs.find(f => f.name === label || f.label === label);
+        if (existing && geomExprs) {
+          const gf = geometryFieldFor(existing, geomExprs, geoStates, macros);
+          if (gf) {
+            const direct = geomDirectScore(geomExprs);
+            const prev = geoFieldMap.get(gf.key);
+            if (!prev || direct > prev.direct) geoFieldMap.set(gf.key, { gf, direct });
+          }
+        }
+        continue;
+      }
+      seenTargets.add(label);
       const rec = {
         varName: label, frame: '', index: null, hint: type,
         fields: Object.assign(fields, { layer, color }), exprs: {}, text,
@@ -537,6 +810,12 @@ function parseCallProject(text, filename) {
       if (fig) {
         if (figs.some(x => x.name === fig.name && x.type === fig.type && x.x === fig.x && x.y === fig.y)) continue;
         figs.push(fig);
+        const gf = geometryFieldFor(fig, geomExprs, geoStates, macros);
+        if (gf) {
+          const direct = geomDirectScore(geomExprs);
+          const prev = geoFieldMap.get(gf.key);
+          if (!prev || direct > prev.direct) geoFieldMap.set(gf.key, { gf, direct });
+        }
       }
     }
   }
@@ -548,6 +827,22 @@ function parseCallProject(text, filename) {
   p.components = [];
   p.robotSeason = 2027;
   const cLogic = RMU.parseCLogic ? RMU.parseCLogic(src, macros, statesMap) : { fields: [] };
+  const geoFields = [...geoFieldMap.values()].map(x => x.gf);
+  const colorFields = [];
+  for (const [label, colors] of callColors) {
+    if (colors.length < 2) continue;
+    const fig = figs.find(f => f.name === label);
+    if (!fig || fig.type === 'text') continue;
+    if ((cLogic.fields || []).some(f => f.target === label)) continue;
+    if (geoFields.some(f => f.target === label)) continue;
+    colorFields.push({
+      key: 'color_' + label.replace(/[^A-Za-z0-9_]/g, '_'),
+      label: label + ' 颜色',
+      target: label,
+      options: colors.map((c, i) => ({ value: i, color: c })),
+    });
+  }
+  cLogic.fields = (cLogic.fields || []).concat(geoFields, colorFields);
   if (cLogic.fields && cLogic.fields.length) RMU.applyCLogic(p, cLogic);
   else attachImportedDynamics(p, statesMap);
   withoutReferenceBg(p);

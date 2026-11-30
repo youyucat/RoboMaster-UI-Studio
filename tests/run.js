@@ -354,6 +354,73 @@ void referee_ui_task(void) {
   assert.strictEqual(p.dynamic.signals.find(s => s.id === 'cimp_chassis_mode').steps.length, 2);
 });
 
+test('cimport: RoboGrinder 额外 digit 参数与注释边界', () => {
+  const c = `
+#define CAP_X 1440
+#define CAP_Y 840
+void client_ui_task(void *pv) {
+  // /* 这一行不是块注释开始
+  Char_Draw(&s, "008", UI_Graph_ADD, 2, UI_Color_Yellow, 20, 17, 3, CAP_X, CAP_Y, "Cap Pct: %");
+  /* 真正的块注释 */
+  Rectangle_Draw(&r, "009", UI_Graph_ADD, 4, UI_Color_Cyan, 3, 240, 850, 335, 815);
+}`;
+  const p = RMU.importCProject(c, 'robogrinder.c');
+  assert.strictEqual(p.frames.default.length, 2);
+  const t = p.frames.default.find(f => f.type === 'text');
+  assert.strictEqual(t.text, 'Cap Pct: %');
+  assert.strictEqual(t.x, 1440);
+  assert.strictEqual(t.y, 840);
+  assert.strictEqual(t.cell, true);
+  const r = p.frames.default.find(f => f.type === 'rect');
+  assert.strictEqual(r.x, 240);
+  assert.strictEqual(r.x2, 335);
+});
+
+test('cimport: C 坐标数组状态机生成几何状态', () => {
+  const c = `
+#define OFFX 240
+#define OFFY 850
+#define OFFX2 335
+#define OFFY2 815
+#define AIDX 340
+#define AIDX2 435
+#define LOCKX 440
+#define LOCKX2 535
+typedef struct { int ui_cv_sts; int box[4]; } UI;
+UI ui;
+void ui_coord_update(void) {
+  if (flag == 0) {
+    ui.ui_cv_sts = cvOFF;
+    ui.box[0] = OFFX; ui.box[1] = OFFY; ui.box[2] = OFFX2; ui.box[3] = OFFY2;
+  } else if (flag == 1) {
+    ui.ui_cv_sts = cvAID;
+    ui.box[0] = AIDX; ui.box[1] = OFFY; ui.box[2] = AIDX2; ui.box[3] = OFFY2;
+  } else {
+    ui.ui_cv_sts = cvLOCK;
+    ui.box[0] = LOCKX; ui.box[1] = OFFY; ui.box[2] = LOCKX2; ui.box[3] = OFFY2;
+  }
+}
+void client_ui_task(void *pv) {
+  Rectangle_Draw(&r, "995", UI_Graph_ADD, 4, UI_Color_Cyan, 3, ui.box[0], ui.box[1], ui.box[2], ui.box[3]);
+}`;
+  const p = RMU.importCProject(c, 'geo.c');
+  assert.strictEqual(p.cLogic.fields.length, 1);
+  const f = p.cLogic.fields[0];
+  assert.strictEqual(f.target, '995');
+  assert.deepStrictEqual(f.options.map(o => o.label), ['OFF', 'AID', 'LOCK']);
+  const fig = p.frames.default[0];
+  assert.ok(fig.dyn && fig.dyn.geomMap, '未生成 geomMap');
+  assert.deepStrictEqual([fig.x, fig.x2], [240, 335], '导入后未应用 C 初始状态坐标');
+  assert.strictEqual(fig.dyn.signal.length <= 24, true);
+  let out = RMU.Dynamic.apply(fig, p, 0);
+  assert.deepStrictEqual([out.x, out.x2], [240, 335]);
+  p.dynamic.overrides[fig.dyn.signal] = 2;
+  out = RMU.Dynamic.apply(fig, p, 0);
+  assert.deepStrictEqual([out.x, out.x2], [440, 535]);
+  RMU.Dynamic.normalize(p.dynamic);
+  assert.ok(p.dynamic.signals.some(s => s.id === fig.dyn.signal), '重载后信号丢失');
+});
+
 test('shared: 组件分类写入/读取与非法分类回退', () => {
   assert.ok(RMU.COMPONENT_CATEGORIES.includes('指示灯组'));
   assert.ok(RMU.COMPONENT_CATEGORIES.includes('战队预设'));

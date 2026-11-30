@@ -12,7 +12,7 @@
 node tests/run.js
 ```
 
-结果：**20/20 通过**
+结果：**22/22 通过**
 
 | 用例 | 结果 |
 |---|---|
@@ -35,6 +35,8 @@ node tests/run.js
 | C 导入 Change 状态生成动态文本/颜色绑定 | PASS |
 | referee_ui_redraw_item 字段状态映射（spin_mode） | PASS |
 | 其他工程 switch/case 状态生成控制项 | PASS |
+| RoboGrinder 风格 `Char_Draw` 额外 digit 参数 + 注释边界 | PASS |
+| C 坐标数组状态机 → `geomMap` 几何状态（OFF/AID/LOCK） | PASS |
 | 指定初始化与原始 0x0301 字节数组解析 | PASS |
 | `.bin` 帧长与串口帧一致 | PASS |
 
@@ -79,6 +81,10 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | 导入文字点击命中区域 | PASS：点击字高中上部可选中并拖拽 |
 | RM-JIT-RC C 状态面板 | PASS：自瞄/小陀螺/摩擦轮/拨弹盘/发射档/射速档 6 项 |
 | C 状态选择后画布/播放固定 | PASS：spin_mode=CONST、friction=ON 时 sd0/sd1 保持所选状态 |
+| 开源 RoboGrinder 工程导入 | PASS：`client_ui_task.c/.h` + 坐标头文件 → 34 个唯一图形，含瞄准线/状态框/文字/浮点 |
+| RoboGrinder C 状态 | PASS：7 项（底盘/小陀螺/CV/枪管/弹舱/CV 反馈/990 颜色），OFF/AID/LOCK 与 NORM/BOOST 按源码坐标移动高亮框 |
+| 几何状态刷新后保持 | PASS：信号 ID ≤24 字符，刷新后 `geomMap` 绑定不退化到默认信号 |
+| 导入文字等宽格排版 | PASS：字符按 fontSize 步进，状态框与 C 字符串槽位对齐 |
 | 导入工程 / 导入组件按钮区分 | PASS |
 | 右栏属性独占 + 底部折叠校验/协议 + GitHub Star 入口 | PASS，1280×720 / 1280×560 无横向溢出 |
 | 属性面板滚动不遮挡底部统计 | PASS |

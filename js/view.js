@@ -570,7 +570,8 @@ const View = {
       }
       case 'text': case 'int': case 'float': {
         const label = this.textOf(f);
-        const w = (f.fontSize || 20) * 0.62 * label.length + 4;
+        const cell = f.cell && /^[\x20-\x7e]*$/.test(label);
+        const w = (f.fontSize || 20) * (cell ? 1 : 0.62) * label.length + 4;
         const h = (f.fontSize || 20);
         /* 文本以基线为 y: 向上覆盖整个字高, 避免点文字上半部分选不中 */
         return px >= f.x - 4 && px <= f.x + w + 4 && py >= f.y - h * 0.95 && py <= f.y + h * 0.35;
@@ -582,7 +583,7 @@ const View = {
   textOf(f) {
     if (f.type === 'text') return String(f.text || '');
     if (f.type === 'int') return String(Math.round(f.value || 0));
-    if (f.type === 'float') return Number(f.value || 0).toFixed(3);
+    if (f.type === 'float') return String(Number(Number(f.value || 0).toFixed(3)));
     return '';
   },
 
@@ -741,10 +742,16 @@ const View = {
       }
       case 'text': case 'int': case 'float': {
         const [cx, cy] = toScreen(f.x, f.y);
-        ctx.font = `${Math.max(6, (f.fontSize || 20) * k)}px "IBM Plex Sans", "Segoe UI", "Microsoft YaHei", sans-serif`;
+        const size = Math.max(6, (f.fontSize || 20) * k);
+        ctx.font = `${size}px "IBM Plex Sans", "Segoe UI", "Microsoft YaHei", sans-serif`;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
-        ctx.fillText(this.textOf(f), cx, cy);
+        const label = this.textOf(f);
+        if (f.cell && /^[\x20-\x7e]*$/.test(label)) {
+          for (let i = 0; i < label.length; i++) ctx.fillText(label[i], cx + i * size, cy);
+        } else {
+          ctx.fillText(label, cx, cy);
+        }
         break;
       }
     }
@@ -820,7 +827,9 @@ const View = {
       case 'round': return { x0: f.x - f.r, x1: f.x + f.r, y0: f.y - f.r, y1: f.y + f.r };
       case 'ellipse': case 'arc': return { x0: f.x - f.rx, x1: f.x + f.rx, y0: f.y - f.ry, y1: f.y + f.ry };
       case 'text': case 'int': case 'float': {
-        const w = (f.fontSize || 20) * 0.62 * this.textOf(f).length;
+        const label = this.textOf(f);
+        const cell = f.cell && /^[\x20-\x7e]*$/.test(label);
+        const w = (f.fontSize || 20) * (cell ? 1 : 0.62) * label.length;
         return { x0: f.x, x1: f.x + w, y0: f.y - (f.fontSize || 20) * 0.3, y1: f.y + (f.fontSize || 20) };
       }
     }

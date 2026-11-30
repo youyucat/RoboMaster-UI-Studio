@@ -144,6 +144,23 @@ function normalizeColorMap(raw) {
   for (const k of Object.keys(raw).slice(0, 32)) out[k] = normColor(raw[k]);
   return out;
 }
+const GEOM_KEYS = ['x', 'y', 'x2', 'y2', 'r', 'rx', 'ry', 'a0', 'a1', 'width', 'fontSize'];
+function normalizeGeomMap(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  for (const k of Object.keys(raw).slice(0, 32)) {
+    const src = raw[k];
+    if (!src || typeof src !== 'object') continue;
+    const g = {};
+    for (const key of GEOM_KEYS) {
+      if (src[key] === undefined || src[key] === null) continue;
+      const n = Number(src[key]);
+      if (Number.isFinite(n)) g[key] = Math.round(n);
+    }
+    if (Object.keys(g).length) out[k] = g;
+  }
+  return Object.keys(out).length ? out : null;
+}
 function normalizeDyn(f, project) {
   const d = f && f.dyn && typeof f.dyn === 'object' ? f.dyn : null;
   if (!d) return null;
@@ -160,6 +177,7 @@ function normalizeDyn(f, project) {
     colors: Array.isArray(d.colors) && d.colors.length ? d.colors.slice(0, 3).map(x => normColor(x)) : ['green', 'yellow', 'orange'],
     textMap: normalizeMap(d.textMap),
     colorMap: normalizeColorMap(d.colorMap),
+    geomMap: normalizeGeomMap(d.geomMap),
   };
 }
 function baseValue(f, effect) {
@@ -196,9 +214,23 @@ function apply(f, project, t) {
     return out;
   }
   if (d.effect === 'state') {
+    if (d.geomMap && d.geomMap[key]) {
+      const g = d.geomMap[key];
+      for (const k of GEOM_KEYS) {
+        if (g[k] === undefined) continue;
+        let val = Math.round(Number(g[k]));
+        if (!Number.isFinite(val)) continue;
+        if (k === 'a0' || k === 'a1') val = ((val % 360) + 360) % 360;
+        else if (k === 'width') val = clamp(val, 1, RMU.LIMITS.widthMax);
+        else if (k === 'fontSize') val = clamp(val, 1, RMU.LIMITS.fontSizeMax);
+        else if (k === 'r') val = clamp(val, 0, RMU.LIMITS.radiusMax);
+        else val = clamp(val, 0, RMU.LIMITS.coordMax);
+        out[k] = val;
+      }
+    }
     if (out.type === 'text' && d.textMap && typeof d.textMap[key] === 'string') out.text = d.textMap[key];
     if (d.colorMap && typeof d.colorMap[key] === 'string') out.color = normColor(d.colorMap[key]) || 'main';
-    else if (out.type !== 'text') {
+    else if (out.type !== 'text' && !d.geomMap) {
       const colors = Array.isArray(d.colors) && d.colors.length ? d.colors : ['green', 'yellow', 'orange'];
       out.color = normColor(colors[n < 1 / 3 ? 0 : n < 2 / 3 ? 1 : 2]) || 'main';
     }

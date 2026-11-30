@@ -347,7 +347,7 @@ RMU.applyCLogic = function(project, cLogic) {
   for (const field of cLogic.fields) {
     const fig = frame.find(f => f.name === field.target);
     if (!fig) continue;
-    const id = 'cimp_' + field.key.replace(/[^A-Za-z0-9_]/g, '_');
+    const id = 'cimp_' + field.key.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 18);
     if (used.has(id)) continue;
     used.add(id);
     dyn.signals.push({
@@ -355,18 +355,24 @@ RMU.applyCLogic = function(project, cLogic) {
       period: Math.max(4, field.options.length * 2), wave: 'step',
       phase: 0, steps: field.options.map((_, i) => i), unit: '',
     });
-    const textMap = {}, colorMap = {};
+    const textMap = {}, colorMap = {}, geomMap = {};
     field.options.forEach((o, i) => {
       if (o.text) textMap[i] = o.text;
       if (o.color) colorMap[i] = o.color;
+      if (o.geom) geomMap[i] = o.geom;
     });
-    fig.dyn = { enabled: true, signal: id, effect: 'state', min: 0, max: field.options.length - 1, decimals: 0, textMap, colorMap };
+    const figDyn = { enabled: true, signal: id, effect: 'state', min: 0, max: field.options.length - 1, decimals: 0, textMap, colorMap };
+    if (Object.keys(geomMap).length) figDyn.geomMap = geomMap;
+    fig.dyn = figDyn;
     /* 默认固定到与 C 初始化文本/颜色一致的状态，避免播放时无依据地轮播 */
-    if (!Object.prototype.hasOwnProperty.call(dyn.overrides || {}, id)) {
-      let idx = field.options.findIndex(o => (!o.text || o.text === fig.text) && (!o.color || o.color === fig.color));
+    let idx = dyn.overrides[id];
+    if (!Number.isFinite(Number(idx))) {
+      idx = field.options.findIndex(o => (!o.text || o.text === fig.text) && (!o.color || o.color === fig.color));
       if (idx < 0) idx = 0;
       dyn.overrides[id] = idx;
     }
+    const def = field.options[Number(idx)];
+    if (def && def.geom) Object.assign(fig, def.geom);
   }
   project.dynamic = dyn;
   project.cLogic = cLogic;
