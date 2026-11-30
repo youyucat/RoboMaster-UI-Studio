@@ -572,7 +572,8 @@ const View = {
         const label = this.textOf(f);
         const w = (f.fontSize || 20) * 0.62 * label.length + 4;
         const h = (f.fontSize || 20);
-        return px >= f.x - 2 && px <= f.x + w && py >= f.y - h * 0.3 && py <= f.y + h;
+        /* 文本以基线为 y: 向上覆盖整个字高, 避免点文字上半部分选不中 */
+        return px >= f.x - 4 && px <= f.x + w + 4 && py >= f.y - h * 0.95 && py <= f.y + h * 0.35;
       }
     }
     return false;
