@@ -12,7 +12,7 @@
 node tests/run.js
 ```
 
-结果：**8/8 通过**
+结果：**9/9 通过**
 
 | 用例 | 结果 |
 |---|---|
@@ -21,6 +21,7 @@ node tests/run.js
 | 逐字节流式解析不丢包 | PASS |
 | 动态 sine 0/50/100% → 绑定 min/max | PASS |
 | 动态 timeline / 文本效果 | PASS |
+| step 状态序列 / 文本颜色映射 / 固定注入 | PASS |
 | `.rmui` 导出/导入保留 meta 与图形 | PASS |
 | 静态/动态 C 文件齐全 | PASS |
 | `.bin` 帧长与串口帧一致 | PASS |
@@ -40,6 +41,8 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | 功能 | 结果 |
 |---|---|
 | 8 种工具拖拽绘制（直线/矩形/圆/椭圆/弧/文本/整数/浮点） | PASS，均生成非零图形，撤销恢复 42 图 |
+| 三角/菱形/五边/六边/星形/箭头/圆角/自由画笔 | PASS，组合图形按线/弧分组，撤销恢复 |
+| 取色器/橡皮擦/协议色板/线宽 | PASS |
 | 绘制 bug 修复 | PASS，pointermove 不再因 const 赋值中断 |
 | 图层树 Ctrl 逐个加减 / Shift 范围 | PASS |
 | 图层树拖拽改层 + 撤销 | PASS，实际拖拽移动成功 |
