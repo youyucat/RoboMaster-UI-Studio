@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "rm-ui-studio": {
+      "command": "node",
+      "args": ["tools/ai-mcp.js"],
+      "env": {
+        "RMUI_MCP_PORT": "8770"
+      }
+    }
+  }
+}

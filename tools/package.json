@@ -2,13 +2,14 @@
   "name": "rm-jit-ui-vserial-bridge",
   "version": "1.0.0",
   "private": true,
-  "description": "TCP/WebSocket virtual serial bridge and HTTP/WebSocket AI design bridge for RM-JIT-UI",
+  "description": "TCP/WebSocket virtual serial bridge, HTTP AI bridge and MCP design server for RM-JIT-UI",
   "bin": {
     "vserial-bridge": "vserial-bridge.js"
   },
   "scripts": {
     "start": "node vserial-bridge.js",
-    "ai": "node ai-bridge.js"
+    "ai": "node ai-bridge.js",
+    "mcp": "node ai-mcp.js"
   },
   "optionalDependencies": {
     "serialport": "^12.0.0"

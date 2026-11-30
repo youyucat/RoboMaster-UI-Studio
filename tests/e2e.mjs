@@ -5,6 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,6 +40,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 const errors = [];
 let browser;
+let mcp;
 try {
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
@@ -137,9 +139,82 @@ try {
   if (ai.error || ai.added !== 2 || !ai.stateOk || !ai.countOk || !ai.cOk || !ai.apiButton || ai.presets < 10) {
     throw new Error('AI design API failed: ' + JSON.stringify(ai));
   }
+  /* MCP 工具 → 页面网桥 → 实际绘制 */
+  const mcpPort = 8891;
+  mcp = spawn(process.execPath, ['tools/ai-mcp.js', '--port', String(mcpPort)], {
+    cwd: ROOT,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  let mcpBuf = '';
+  let mcpSeq = 0;
+  const mcpPending = new Map();
+  mcp.stdout.on('data', chunk => {
+    mcpBuf += chunk.toString('utf8');
+    let idx;
+    while ((idx = mcpBuf.indexOf('\n')) >= 0) {
+      const line = mcpBuf.slice(0, idx).trim();
+      mcpBuf = mcpBuf.slice(idx + 1);
+      if (!line) continue;
+      let msg;
+      try { msg = JSON.parse(line); } catch (_) { continue; }
+      if (msg.id !== undefined && mcpPending.has(msg.id)) {
+        const p = mcpPending.get(msg.id);
+        mcpPending.delete(msg.id);
+        clearTimeout(p.timer);
+        if (msg.error) p.reject(new Error(msg.error.message || 'MCP error'));
+        else p.resolve(msg.result);
+      }
+    }
+  });
+  const mcpReq = (method, params) => new Promise((resolve, reject) => {
+    const id = ++mcpSeq;
+    const timer = setTimeout(() => {
+      mcpPending.delete(id);
+      reject(new Error('MCP timeout: ' + method));
+    }, 10000);
+    mcpPending.set(id, { resolve, reject, timer });
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  const mcpNotify = method => mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method }) + '\n');
+
+  await mcpReq('initialize', {
+    protocolVersion: '2024-11-05',
+    capabilities: {},
+    clientInfo: { name: 'rmui-e2e', version: '1' },
+  });
+  mcpNotify('notifications/initialized');
+  const toolList = await mcpReq('tools/list', {});
+  if (!Array.isArray(toolList.tools) || toolList.tools.length < 20 || !toolList.tools.some(t => t.name === 'rmui_draw_line')) {
+    throw new Error('MCP tools/list failed');
+  }
+  await page.evaluate(() => { window.RMDesign.connectBridge('ws://127.0.0.1:8891/ws'); });
+  await page.waitForFunction(() => window.RMDesign && window.RMDesign.bridgeStatus().state === 'connected', null, { timeout: 5000 });
+  const mcpStateBefore = JSON.parse((await mcpReq('tools/call', { name: 'rmui_state', arguments: { figures: false } })).content[0].text);
+  const drawRes = await mcpReq('tools/call', {
+    name: 'rmui_draw_rect',
+    arguments: { x: 900, y: 700, x2: 1000, y2: 760, color: 'cyan', layer: 2 },
+  });
+  const drawn = JSON.parse(drawRes.content[0].text);
+  const mcpStateAfter = JSON.parse((await mcpReq('tools/call', { name: 'rmui_state', arguments: { figures: false } })).content[0].text);
+  await mcpReq('tools/call', { name: 'rmui_undo', arguments: {} });
+  const mcpStateUndo = JSON.parse((await mcpReq('tools/call', { name: 'rmui_state', arguments: { figures: false } })).content[0].text);
+  const exported = JSON.parse((await mcpReq('tools/call', { name: 'rmui_export', arguments: { format: 'c', mode: 'mixed' } })).content[0].text);
+  if (!exported.files || !exported.files.some(f => f.path.endsWith('rm_ui.c'))) throw new Error('MCP export failed: ' + JSON.stringify(exported));
+  await fs.rm(exported.dir, { recursive: true, force: true });
+  await page.evaluate(() => window.RMDesign.disconnectBridge());
+  mcp.stdin.end();
+  mcp.kill();
+  mcp = null;
+  if (mcpStateAfter.stats.figures !== mcpStateBefore.stats.figures + 1 ||
+      mcpStateUndo.stats.figures !== mcpStateBefore.stats.figures ||
+      !drawn.created || !drawn.created.length) {
+    throw new Error('MCP tool execution failed: ' + JSON.stringify({ before: mcpStateBefore.stats, after: mcpStateAfter.stats, undo: mcpStateUndo.stats }));
+  }
+
   if (errors.length) throw new Error('page errors: ' + errors.join(' | '));
-  console.log(`PASS e2e: template ${info.figs} figs · mixed/payload/native C · transform=${info.transform.handles} handles · manifest=${info.manifest}`);
+  console.log(`PASS e2e: template ${info.figs} figs · mixed/payload/native C · transform=${info.transform.handles} handles · AI/MCP ${toolList.tools.length} tools · manifest=${info.manifest}`);
 } finally {
+  if (mcp) { try { mcp.kill(); } catch (_) {} }
   if (browser) await browser.close();
   await new Promise(resolve => server.close(resolve));
 }

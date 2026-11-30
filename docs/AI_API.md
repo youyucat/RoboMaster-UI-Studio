@@ -6,9 +6,57 @@ RoboMaster UI-Studio 0.0.1 暴露一套面向 AI 的设计接口。AI 可以读�
 
 ---
 
-## 两种接入方式
+## 推荐：MCP 工具（Agent 直接调用）
 
-### A. 页面内 API（推荐给浏览器 AI）
+仓库已带 MCP 配置：
+
+- ZCode：`.zcode/config.json`
+- Claude Code / 兼容客户端：`.mcp.json`
+
+打开本项目后，MCP 客户端会自动启动 `node tools/ai-mcp.js`。然后在网页顶栏 **AI → 连接 AI 网桥**（`ws://127.0.0.1:8770/ws`）。之后 Agent 直接看到这些工具：
+
+| MCP 工具 | 作用 |
+|---|---|
+| `rmui_state` | 读取工程/帧/图形/选中/信号/校验 |
+| `rmui_draw_line` | 画直线 |
+| `rmui_draw_rect` | 画矩形 |
+| `rmui_draw_circle` | 画正圆 |
+| `rmui_draw_ellipse` | 画椭圆 |
+| `rmui_draw_arc` | 画圆弧/椭圆弧 |
+| `rmui_draw_text` | 写静态字符 |
+| `rmui_draw_number` | 写整数/浮点数字 |
+| `rmui_add_figure` | 添加任意高级图形对象 |
+| `rmui_presets` / `rmui_insert_preset` | 查组件/插组件 |
+| `rmui_update` / `rmui_delete` / `rmui_select` | 改/删/选 |
+| `rmui_transform` / `rmui_align` | 旋转翻转缩放/对齐 |
+| `rmui_batch` | 原子批量绘制，一步撤销 |
+| `rmui_bind` / `rmui_signals` | 动态绑定/信号 |
+| `rmui_validate` | 协议校验 |
+| `rmui_export` | 导出 C/bin/rmui/json/png 到 `.ai-exports/` |
+| `rmui_undo` / `rmui_redo` | 撤销/重做 |
+
+MCP 客户端示例（ZCode 配置）：
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "rm-ui-studio": {
+        "type": "stdio",
+        "command": "node",
+        "args": ["tools/ai-mcp.js"],
+        "env": { "RMUI_MCP_PORT": "8770" }
+      }
+    }
+  }
+}
+```
+
+> 修改 MCP 配置后需要重启 Agent 会话；网页需要点一次「连接 AI 网桥」。
+
+## 其他接入方式
+
+### A. 页面内 API
 
 打开设计器后，在控制台、Playwright、浏览器扩展或浏览器 AI 中直接调用：
 
@@ -19,18 +67,18 @@ await RMDesign.preset('hp-bar', { x: 660, y: 940 })
 await RMDesign.transform('selected', { type: 'rotate', deg: 90 })
 ```
 
-### B. 本地 HTTP/WebSocket 网桥（给外部 AI / 脚本）
+### B. 本地 HTTP/WebSocket 网桥（给外部脚本）
 
-项目根目录运行：
+MCP server 同时提供 HTTP 入口；项目根目录运行：
 
 ```bash
-node tools/ai-bridge.js
+node tools/ai-mcp.js
 # HTTP  http://127.0.0.1:8770/command
 # WS    ws://127.0.0.1:8770/ws
 # 状态  http://127.0.0.1:8770/status
 ```
 
-然后在网页顶栏 **AI → 连接 AI 网桥**。外部程序即可：
+外部程序即可：
 
 ```bash
 curl -X POST http://127.0.0.1:8770/command \
@@ -38,7 +86,7 @@ curl -X POST http://127.0.0.1:8770/command \
   -d '{"command":"state"}'
 ```
 
-网桥只监听 `127.0.0.1`，不会暴露到局域网。它只是把 HTTP 命令转发给已经打开的网页；没有网页连接时返回 503。
+网桥只监听 `127.0.0.1`，不会暴露到局域网。它只是把 HTTP 命令转发给已经打开的网页；没有网页连接时返回 503。独立 HTTP 桥 `tools/ai-bridge.js` 仍可用，但不能和 MCP server 同时占用 8770。
 
 ---
 
@@ -201,7 +249,7 @@ curl -X POST http://127.0.0.1:8770/command \
 ```
 你是 RoboMaster UI-Studio 的 AI 客户端 UI 设计师。
 优先通过接口操作当前画布，不要凭空猜当前状态。
-先调用 state 查看当前帧、图形、选中、信号和校验结果。
+优先使用 MCP 工具 rmui_*；没有 MCP 时再用 RMDesign / HTTP。先调用 state 查看当前帧、图形、选中、信号和校验结果。
 批量修改用 batch，整批只占一步撤销；先 state，再 batch，最后 state 复核。
 坐标：1920×1080，原点左下，Y 向上；每层建议 ≤7 图；字符 ≤30B ASCII。
 组件库优先用 preset：{id, params}。

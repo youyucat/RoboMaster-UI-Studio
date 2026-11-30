@@ -273,14 +273,18 @@ await RMDesign.batch([
 await RMDesign.export('c', { mode: 'mixed' })
 ```
 
-外部 AI / 脚本可启动本地网桥，通过 HTTP 调用同一套命令：
+Agent 直接通过 **MCP** 调用工具：仓库自带 `.zcode/config.json` 与 `.mcp.json`，客户端会自动启动 `node tools/ai-mcp.js`。网页顶栏 **AI → 连接 AI 网桥** 后，Agent 可调用 `rmui_draw_line`、`rmui_draw_rect`、`rmui_insert_preset`、`rmui_batch`、`rmui_export` 等 20+ 个工具，不需要自己写 JS。
+
+MCP 同时提供 HTTP 入口，脚本也可以直接调用：
 
 ```bash
-node tools/ai-bridge.js
-curl -X POST http://127.0.0.1:8770/command   -H "Content-Type: application/json"   -d '{"command":"state"}'
+node tools/ai-mcp.js
+curl -X POST http://127.0.0.1:8770/command \
+  -H "Content-Type: application/json" \
+  -d '{"command":"state"}'
 ```
 
-网桥只监听 `127.0.0.1`；网页顶栏 **AI → 连接 AI 网桥** 后生效。完整命令、图形字段、示例和安全说明见 [docs/AI_API.md](docs/AI_API.md)。
+网桥只监听 `127.0.0.1`。完整 MCP 工具、图形字段、示例和安全说明见 [docs/AI_API.md](docs/AI_API.md)。
 
 ## C 代码生成（v0.0.1）
 
@@ -438,7 +442,7 @@ js/codegen.js           C 代码生成（v0.0.1）
 js/model.js             工程状态 / 撤销 / 自动保存 / 校验
 js/view.js              仿真画布与编辑交互
 js/transform.js         缩放/旋转/翻转与协议几何烘焙
-js/ai-api.js            AI 设计 API / 本地网桥客户端
+js/ai-api.js            AI 设计 API / MCP 网桥客户端
 js/presets.js           44 个预设组件
 js/projects.js          多工程存储
 js/cimport.js           C 反向导入
@@ -450,7 +454,8 @@ js/main.js              装配、菜单、导出、组件库
 tools/vserial-bridge.js 虚拟串口网桥
 tools/vserial-send.js   .bin 发送器
 tools/vserial_tcp.h     C socket 发送头文件
-tools/ai-bridge.js      AI 设计接口 HTTP/WS 网桥
+tools/ai-mcp.js         MCP stdio 工具 + 页面 WS/HTTP 网桥
+tools/ai-bridge.js      独立 HTTP/WS 网桥（可选）
 tests/run.js            Node 回归
 tests/e2e.mjs           Playwright 冒烟
 docs/                   设计/测试/导入/AI 接口说明

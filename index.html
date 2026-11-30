@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130ec">
+<link rel="stylesheet" href="css/style.css?v=20261130ed">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -447,7 +447,7 @@ await RMDesign.transform('selected', { type:'rotate', deg:90 })</pre>
           </div>
         </section>
         <section class="serial-section">
-          <h3>方式 B · 本地网桥</h3>
+          <h3>方式 B · 本地网桥 / MCP</h3>
           <label class="serial-field"><span>地址</span>
             <input class="serial-input" id="aiBridgeUrl" type="text" value="ws://127.0.0.1:8770/ws" spellcheck="false">
           </label>
@@ -455,9 +455,9 @@ await RMDesign.transform('selected', { type:'rotate', deg:90 })</pre>
             <button class="btn btn-primary" id="aiBridgeConnect">连接 AI 网桥</button>
             <button class="btn" id="aiBridgeDisconnect" hidden>断开</button>
           </div>
-          <p class="serial-hint" id="aiBridgeHint">先在项目目录运行 <code>node tools/ai-bridge.js</code>，再点连接。网桥只监听 127.0.0.1。</p>
+          <p class="serial-hint" id="aiBridgeHint">ZCode 会自动启动 <code>tools/ai-mcp.js</code>；也可手动运行。网页连接后 Agent 才能调用工具。网桥只监听 127.0.0.1。</p>
           <div class="serial-actions">
-            <button class="btn btn-sm" id="aiCopyBridgeCmd">复制启动命令</button>
+            <button class="btn btn-sm" id="aiCopyBridgeCmd">复制 MCP 启动命令</button>
           </div>
         </section>
       </div>
@@ -661,21 +661,21 @@ curl -X POST http://127.0.0.1:8770/command \
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130ec"></script>
-<script src="js/transform.js?v=20261130ec"></script>
-<script src="js/dynamic.js?v=20261130ec"></script>
-<script src="js/codegen.js?v=20261130ec"></script>
-<script src="js/projects.js?v=20261130ec"></script>
-<script src="js/model.js?v=20261130ec"></script>
-<script src="js/view.js?v=20261130ec"></script>
-<script src="js/presets.js?v=20261130ec"></script>
-<script src="js/shared.js?v=20261130ec"></script>
-<script src="js/clogic.js?v=20261130ec"></script>
-<script src="js/cimport.js?v=20261130ec"></script>
-<script src="js/ai-api.js?v=20261130ec"></script>
-<script src="js/main.js?v=20261130ec"></script>
-<script src="js/serial.js?v=20261130ec"></script>
-<script src="js/elf.js?v=20261130ec"></script>
-<script src="js/elfdwarf.js?v=20261130ec"></script>
+<script src="js/protocol.js?v=20261130ed"></script>
+<script src="js/transform.js?v=20261130ed"></script>
+<script src="js/dynamic.js?v=20261130ed"></script>
+<script src="js/codegen.js?v=20261130ed"></script>
+<script src="js/projects.js?v=20261130ed"></script>
+<script src="js/model.js?v=20261130ed"></script>
+<script src="js/view.js?v=20261130ed"></script>
+<script src="js/presets.js?v=20261130ed"></script>
+<script src="js/shared.js?v=20261130ed"></script>
+<script src="js/clogic.js?v=20261130ed"></script>
+<script src="js/cimport.js?v=20261130ed"></script>
+<script src="js/ai-api.js?v=20261130ed"></script>
+<script src="js/main.js?v=20261130ed"></script>
+<script src="js/serial.js?v=20261130ed"></script>
+<script src="js/elf.js?v=20261130ed"></script>
+<script src="js/elfdwarf.js?v=20261130ed"></script>
 </body>
 </html>

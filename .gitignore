@@ -9,3 +9,6 @@ uitest.rmui
 node_modules/
 dist/
 build/
+
+# AI/MCP generated exports
+.ai-exports/

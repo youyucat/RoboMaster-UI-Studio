@@ -1,0 +1,15 @@
+{
+  "mcp": {
+    "servers": {
+      "rm-ui-studio": {
+        "type": "stdio",
+        "command": "node",
+        "args": ["tools/ai-mcp.js"],
+        "env": {
+          "RMUI_MCP_PORT": "8770"
+        },
+        "timeoutMs": 30000
+      }
+    }
+  }
+}

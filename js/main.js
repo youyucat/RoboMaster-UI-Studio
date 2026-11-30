@@ -3031,9 +3031,10 @@ setInterval(() => {
 function aiPromptText() {
   return [
     '你是 RoboMaster UI-Studio 的 AI 客户端 UI 设计师。',
-    '优先通过接口操作当前画布，不要凭空猜当前状态。',
+    '优先使用 MCP 工具 rmui_* 操作当前画布；没有 MCP 时再用 window.RMDesign / HTTP。不要凭空猜当前状态。',
     '',
     '页面内 API: window.RMDesign.execute(command, args)',
+    'MCP 工具: rmui_state / rmui_draw_line / rmui_draw_rect / rmui_draw_circle / rmui_draw_ellipse / rmui_draw_arc / rmui_draw_text / rmui_draw_number / rmui_insert_preset / rmui_transform / rmui_batch / rmui_export',
     '本地网桥: POST http://127.0.0.1:8770/command {"command":"...","args":{...}}',
     '先调用 state 查看当前帧、图形、选中、信号和校验结果。',
     '批量修改用 batch，整批只占一步撤销；先 state，再 batch，最后 state 复核。',
@@ -3070,10 +3071,10 @@ function renderAIState() {
   if (connect) connect.hidden = st.state === 'connected' || st.state === 'connecting';
   if (disconnect) disconnect.hidden = st.state !== 'connected';
   const hint = $('#aiBridgeHint');
-  if (hint && st.state === 'connected') hint.textContent = '已连接。外部 AI 现在可以 POST http://127.0.0.1:8770/command。';
+  if (hint && st.state === 'connected') hint.textContent = '已连接。MCP Agent 现在可以调用 rmui_* 工具。';
   else if (hint && st.state === 'connecting') hint.textContent = '正在连接本地网桥…';
-  else if (hint && st.state === 'error') hint.textContent = '连接失败：确认 node tools/ai-bridge.js 正在运行，地址和端口一致。';
-  else if (hint) hint.innerHTML = '先在项目目录运行 <code>node tools/ai-bridge.js</code>，再点连接。网桥只监听 127.0.0.1。';
+  else if (hint && st.state === 'error') hint.textContent = '连接失败：确认 node tools/ai-mcp.js 正在运行，地址和端口一致。';
+  else if (hint) hint.innerHTML = 'ZCode 会自动启动 <code>tools/ai-mcp.js</code>；也可手动运行。网页连接后 Agent 才能调用工具。网桥只监听 127.0.0.1。';
 }
 function openAIModal() {
   $('#aiPrompt').textContent = aiPromptText();
@@ -3086,7 +3087,7 @@ $('#aiCopyApi')?.addEventListener('click', () => {
   const schema = window.RMDesign ? RMDesign.describe() : { error: 'RMDesign 未加载' };
   copyText(JSON.stringify(schema, null, 2), 'API 说明已复制');
 });
-$('#aiCopyBridgeCmd')?.addEventListener('click', () => copyText('node tools/ai-bridge.js', '启动命令已复制'));
+$('#aiCopyBridgeCmd')?.addEventListener('click', () => copyText('node tools/ai-mcp.js', 'MCP 启动命令已复制'));
 $('#aiBridgeConnect')?.addEventListener('click', () => {
   if (!window.RMDesign) { toast('AI 接口未加载', 'error'); return; }
   const url = $('#aiBridgeUrl').value.trim() || 'ws://127.0.0.1:8770/ws';

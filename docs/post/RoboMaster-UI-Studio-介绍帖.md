@@ -360,11 +360,13 @@ await RMDesign.export('c', { mode: 'mixed' })
 外部 AI / 脚本可以启动本地网桥，用 HTTP 发送同一套命令：
 
 ```bash
-node tools/ai-bridge.js
+node tools/ai-mcp.js
 curl -X POST http://127.0.0.1:8770/command   -H "Content-Type: application/json"   -d '{"command":"state"}'
 ```
 
-面板里有“复制 AI 提示词”“复制 API 说明”“插入 AI 示例”。所有写操作进入同一撤销栈，`batch` 整批只占一步撤销；命令说明、图形字段、示例和安全边界见仓库 `docs/AI_API.md`。网桥只监听 `127.0.0.1`，不会把设计工程暴露到局域网。
+Agent 通过 **MCP** 直接调用绘制工具：仓库自带 `.zcode/config.json` 与 `.mcp.json`，客户端会自动启动 `node tools/ai-mcp.js`。网页点一次“连接 AI 网桥”后，Agent 就能看到 `rmui_draw_line`、`rmui_draw_rect`、`rmui_draw_circle`、`rmui_draw_text`、`rmui_insert_preset`、`rmui_transform`、`rmui_batch`、`rmui_export` 等 20+ 个工具，不需要自己写 JS。
+
+面板里有“复制 AI 提示词”“复制 API 说明”“插入 AI 示例”。所有写操作进入同一撤销栈，`batch` 整批只占一步撤销；工具 schema、图形字段、示例和安全边界见仓库 `docs/AI_API.md`。网桥只监听 `127.0.0.1`，不会把设计工程暴露到局域网。
 
 ## 四、仿真教程：把自己的工程放进去跑
 

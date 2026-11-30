@@ -137,6 +137,7 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | PWA 安装/缓存 | PASS：manifest + sw 注册成功，scope `/`，缓存 `rmui-v20261130dq`，controller=true |
 | C 后端导出 | PASS：raw/payload/native 三种 `rm_ui.h` 均带正确 `RM_UI_BACKEND`，gcc 编译通过 |
 | AI 设计 API | PASS：state/add/batch/undo/export 浏览器调用，batch 一步撤销 |
+| MCP stdio | PASS：initialize/tools/list 23 个工具；rmui_draw_rect → 页面落图 → state/undo；rmui_export 写 C 文件 |
 | AI 本地网桥 | PASS：HTTP `/command` state/batch/preset；未连接页面时 503；只监听 127.0.0.1 |
 | AI 接口面板 | PASS：打开/复制提示词/连接网桥/断开/插入示例无控制台异常 |
 | GitHub Actions | PASS：`test.yml` 在 push/PR 执行 Node 回归 + Playwright E2E |
