@@ -274,6 +274,27 @@ static const ui_interface_string_t t = {
   assert.strictEqual(raw.frames.default[2].value, 35);
 });
 
+test('cimport: referee_ui_*_draw 调用风格', () => {
+  const c = `
+static uint32_t pos[2] = {540, 960};
+void referee_my_ui_init(void) {
+  referee_ui_line_draw(&line, "sl0", 1, 7, UI_Color_White, 3, 710, pos[0], 1210, pos[0]);
+  char ui_text[24];
+  referee_ui_status_text(ui_text, "OFF [Q]");
+  referee_ui_char_draw(&txt, "sd0", 1, 8, UI_Color_White, 15, 2, 240, 750, "%s", ui_text);
+}`;
+  const p = RMU.importCProject(c, 'referee_task.c');
+  const figs = p.frames.default;
+  assert.strictEqual(figs.length, 2);
+  assert.strictEqual(figs[0].type, 'line');
+  assert.strictEqual(figs[0].name, 'sl0');
+  assert.strictEqual(figs[0].y, 540);
+  assert.strictEqual(figs[0].x2, 1210);
+  assert.strictEqual(figs[0].color, 'white');
+  assert.strictEqual(figs[1].name, 'sd0');
+  assert.strictEqual(figs[1].text, 'OFF [Q]');
+});
+
 test('shared: 组件分类写入/读取与非法分类回退', () => {
   assert.ok(RMU.COMPONENT_CATEGORIES.includes('指示灯组'));
   assert.ok(RMU.COMPONENT_CATEGORIES.includes('战队预设'));

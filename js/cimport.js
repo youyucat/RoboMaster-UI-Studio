@@ -329,9 +329,177 @@ function parseByteFrames(text) {
   return figs;
 }
 
+
+function matchingParen(text, open) {
+  let depth = 0;
+  let quote = '';
+  for (let i = open; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function splitArgs(text) {
+  const out = [];
+  let cur = '', depth = 0, quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && i + 1 < text.length) { cur += text[++i]; continue; }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+    if (ch === '(' || ch === '{' || ch === '[') depth++;
+    else if (ch === ')' || ch === '}' || ch === ']') depth--;
+    if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+function unquote(s) {
+  s = String(s == null ? '' : s).trim();
+  if ((s[0] === '"' && s[s.length - 1] === '"') || (s[0] === "'" && s[s.length - 1] === "'")) {
+    return decodeCString(s.slice(1, -1));
+  }
+  return s;
+}
+
+function parseCallProject(text, filename) {
+  const src = stripCComments(text);
+  const macros = parseMacros(src);
+  const UI_DEFAULTS = {
+    UI_Color_Main: 0, UI_Color_Yellow: 1, UI_Color_Green: 2, UI_Color_Orange: 3,
+    UI_Color_Purplish_red: 4, UI_Color_Pink: 5, UI_Color_Cyan: 6, UI_Color_Black: 7, UI_Color_White: 8,
+    UI_Graph_ADD: 1, UI_Graph_Change: 2, UI_Graph_Del: 3,
+  };
+  for (const [k, v] of Object.entries(UI_DEFAULTS)) if (!macros.has(k)) macros.set(k, String(v));
+  for (const m of src.matchAll(/\bUI_Color_(\w+)\s*=\s*(\d+)/g)) macros.set('UI_Color_' + m[1], m[2]);
+  for (const m of src.matchAll(/\bUI_Graph_(\w+)\s*=\s*(\d+)/g)) macros.set('UI_Graph_' + m[1], m[2]);
+  const arrays = new Map();
+  for (const m of src.matchAll(/(?:static\s+)?(?:const\s+)?(?:u?int\d*_t|unsigned|int|long)\s+(\w+)\s*\[[^\]]*\]\s*=\s*\{([^}]*)\}/g)) {
+    arrays.set(m[1], m[2].split(',').map(x => cint(x)));
+  }
+  const bodies = initFunctionBodies(src);
+  if (!bodies.length) throw new Error('未找到 UI 初始化函数');
+  const stringVars = new Map();
+  const figs = [];
+  const num = expr => {
+    let e = String(expr == null ? '0' : expr).trim();
+    e = e.replace(/([A-Za-z_]\w*)\s*\[\s*(\d+)\s*\]/g, (all, name, idx) => {
+      const arr = arrays.get(name);
+      return arr && Number(idx) < arr.length ? String(arr[Number(idx)]) : '0';
+    });
+    return evalExpr(e, macros);
+  };
+  const textValue = (fmt, args) => {
+    let out = unquote(fmt);
+    if (!/%[sdif]/.test(out)) return out;
+    let vi = 0;
+    return out.replace(/%[sdif]/g, () => {
+      const a = args[vi++];
+      if (a == null) return '';
+      const q = unquote(a);
+      if (q !== a) return q;
+      const mapped = stringVars.get(a.trim());
+      return mapped != null ? mapped : a.trim();
+    });
+  };
+  for (const body of bodies) {
+    const callRe = /\b([A-Za-z_]\w*(?:_draw|status_text))\s*\(/g;
+    let m;
+    while ((m = callRe.exec(body))) {
+      const open = body.indexOf('(', m.index);
+      const end = matchingParen(body, open);
+      if (end < 0) continue;
+      const args = splitArgs(body.slice(open + 1, end));
+      const fn = m[1].toLowerCase();
+      if (fn.includes('status_text')) {
+        if (args.length >= 2) {
+          const v = unquote(args[1]);
+          if (v) stringVars.set(args[0].trim(), v);
+        }
+        continue;
+      }
+      if (!fn.includes('_draw')) continue;
+      let type = '', fields = {}, text = '';
+      if (fn.includes('line')) {
+        type = 'line';
+        fields = { type: 0, width: num(args[5]), x: num(args[6]), y: num(args[7]), x2: num(args[8]), y2: num(args[9]) };
+      } else if (fn.includes('rectangle') || fn.includes('rect')) {
+        type = 'rect';
+        fields = { type: 1, width: num(args[5]), x: num(args[6]), y: num(args[7]), x2: num(args[8]), y2: num(args[9]) };
+      } else if (fn.includes('circle')) {
+        type = 'round';
+        fields = { type: 2, width: num(args[5]), x: num(args[6]), y: num(args[7]), r: num(args[8]) };
+      } else if (fn.includes('oval') || fn.includes('ellipse')) {
+        type = 'ellipse';
+        fields = { type: 3, width: num(args[5]), x: num(args[6]), y: num(args[7]), rx: num(args[8]), ry: num(args[9]) };
+      } else if (fn.includes('arc')) {
+        type = 'arc';
+        fields = { type: 4, a0: num(args[5]), a1: num(args[6]), width: num(args[7]), x: num(args[8]), y: num(args[9]), rx: num(args[10]), ry: num(args[11]) };
+      } else if (fn.includes('float') || fn.includes('double')) {
+        type = 'float';
+        fields = { type: 5, fontSize: num(args[5]), width: num(args[7]), x: num(args[8]), y: num(args[9]), number: num(args[10]) };
+      } else if (fn.includes('int')) {
+        type = 'int';
+        fields = { type: 6, fontSize: num(args[5]), width: num(args[6]), x: num(args[7]), y: num(args[8]), number: num(args[9]) };
+      } else if (fn.includes('char') || fn.includes('text') || fn.includes('string')) {
+        type = 'text';
+        fields = { type: 7, fontSize: num(args[5]), width: num(args[6]), x: num(args[7]), y: num(args[8]) };
+        text = textValue(args[9] || '""', args.slice(10));
+      } else continue;
+      const layer = num(args[3]);
+      const color = num(args[4]);
+      const label = unquote(args[1]) || ('call_' + figs.length);
+      const rec = {
+        varName: label, frame: '', index: null, hint: type,
+        fields: Object.assign(fields, { layer, color }), exprs: {}, text,
+        nameBytes: /^[\x20-\x7e]{3}$/.test(label) ? label.split('').map(c => c.charCodeAt(0)) : [null, null, null],
+      };
+      const fig = genericFigure(rec, figs);
+      if (fig) {
+        if (figs.some(x => x.name === fig.name && x.type === fig.type && x.x === fig.x && x.y === fig.y)) continue;
+        figs.push(fig);
+      }
+    }
+  }
+  if (!figs.length) throw new Error('未识别到 referee_ui_*_draw 调用');
+  const p = RMU.emptyProject();
+  p.frames = { default: figs };
+  p.cur = 'default';
+  p.components = [];
+  p.robotSeason = 2027;
+  Object.defineProperty(p, '_importInfo', {
+    value: { total: figs.length, frames: 1, fromC: true, sourceName: String(filename || ''), generic: true, warnings: [] },
+    enumerable: false,
+  });
+  return p;
+}
+
 function parseGenericProject(text, filename) {
   const src = stripCComments(text);
   const macros = parseMacros(src);
+  const UI_DEFAULTS = {
+    UI_Color_Main: 0, UI_Color_Yellow: 1, UI_Color_Green: 2, UI_Color_Orange: 3,
+    UI_Color_Purplish_red: 4, UI_Color_Pink: 5, UI_Color_Cyan: 6, UI_Color_Black: 7, UI_Color_White: 8,
+    UI_Graph_ADD: 1, UI_Graph_Change: 2, UI_Graph_Del: 3,
+  };
+  for (const [k, v] of Object.entries(UI_DEFAULTS)) if (!macros.has(k)) macros.set(k, String(v));
   const unresolved = new Set();
   const byVar = new Map();
   const byFrameIndex = new Map();
@@ -536,7 +704,12 @@ function parseProject(text, filename) {
     generated = parseGeneratedProject(text, filename);
     if (Object.keys(generated.frames).some(k => generated.frames[k].length)) return generated;
   } catch (e) { /* 不是本工具 rm_ui.c 格式，继续尝试通用 C 解析 */ }
-  return parseGenericProject(text, filename);
+  let genericError = null;
+  try {
+    const p = parseGenericProject(text, filename);
+    if (Object.keys(p.frames).some(k => p.frames[k].length)) return p;
+  } catch (e) { genericError = e; }
+  return parseCallProject(text, filename);
 }
 
 function parseComponent(text, filename) {
