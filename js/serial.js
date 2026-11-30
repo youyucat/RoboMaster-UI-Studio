@@ -62,6 +62,7 @@ function unpackFigure(b, idx) {
   } else if (typeKey === 'text') {
     fig.fontSize = a;
     fig.text = '';
+    fig.cell = true;
   }
   return { operate, key, name, fig, bLen };
 }
