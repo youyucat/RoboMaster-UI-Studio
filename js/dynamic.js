@@ -17,7 +17,7 @@ const DEFAULT_SIGNALS = [
   { id: 'hp', name: '机器人血量', min: 0, max: 600, period: 7, wave: 'triangle', phase: 0.35, unit: 'HP' },
   { id: 'cap', name: '超级电容', min: 0, max: 255, period: 6, wave: 'sine', phase: 0.5, unit: '' },
 ];
-const WAVES = ['sine', 'triangle', 'saw', 'square'];
+const WAVES = ['sine', 'triangle', 'saw', 'square', 'step'];
 const EFFECTS = [
   { key: 'x', label: 'X 坐标' },
   { key: 'y', label: 'Y 坐标' },
@@ -49,6 +49,9 @@ function normalize(raw) {
     used.add(id);
     const min = num(s.min, -1000000, 1000000, 0);
     const max = num(s.max, -1000000, 1000000, min + 100);
+    const steps = Array.isArray(s.steps) && s.steps.length
+      ? s.steps.slice(0, 16).map(v => num(v, -1000000, 1000000, min))
+      : [min, max];
     signals.push({
       id,
       name: text(s.name, 32) || id,
@@ -57,6 +60,7 @@ function normalize(raw) {
       period: Math.max(0.2, num(s.period, 0.2, 120, 4)),
       wave: WAVES.includes(s.wave) ? s.wave : 'sine',
       phase: num(s.phase, 0, 1, 0),
+      steps,
       unit: text(s.unit, 12),
     });
   }
@@ -71,8 +75,20 @@ function byId(project, id) {
   const dyn = ensure(project);
   return dyn.signals.find(s => s.id === id) || dyn.signals[0] || null;
 }
+function stepIndex(sig, t) {
+  const steps = sig && Array.isArray(sig.steps) && sig.steps.length ? sig.steps : [sig.min, sig.max];
+  const p = Math.max(0.2, Number(sig.period) || 4);
+  let x = ((Number(t) || 0) / p + (Number(sig.phase) || 0)) % 1;
+  if (x < 0) x += 1;
+  return { steps, index: Math.min(steps.length - 1, Math.floor(x * steps.length)) };
+}
 function sample(sig, t) {
   if (!sig) return 0;
+  if (sig.wave === 'step') {
+    const { steps, index } = stepIndex(sig, t);
+    const min = Number(sig.min) || 0, max = Number(sig.max) || 1;
+    return Math.max(0, Math.min(1, (Number(steps[index]) - min) / (max - min || 1)));
+  }
   const p = Math.max(0.2, Number(sig.period) || 4);
   let x = ((Number(t) || 0) / p + (Number(sig.phase) || 0)) % 1;
   if (x < 0) x += 1;
@@ -85,7 +101,17 @@ function sample(sig, t) {
 }
 function value(sig, t) {
   if (!sig) return 0;
+  if (sig.wave === 'step') {
+    const { steps, index } = stepIndex(sig, t);
+    return Number(steps[index]);
+  }
   return Number(sig.min) + sample(sig, t) * (Number(sig.max) - Number(sig.min));
+}
+function normalizeMap(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  for (const k of Object.keys(raw).slice(0, 32)) out[k] = text(raw[k], 40);
+  return out;
 }
 function normalizeDyn(f, project) {
   const d = f && f.dyn && typeof f.dyn === 'object' ? f.dyn : null;
@@ -101,6 +127,8 @@ function normalizeDyn(f, project) {
     max: num(d.max, -1000000, 1000000, 100),
     decimals: num(d.decimals, 0, 3, 0),
     colors: Array.isArray(d.colors) && d.colors.length ? d.colors.slice(0, 3).map(x => text(x, 16)) : ['green', 'yellow', 'red'],
+    textMap: normalizeMap(d.textMap),
+    colorMap: normalizeMap(d.colorMap),
   };
 }
 function baseValue(f, effect) {
@@ -123,15 +151,22 @@ function apply(f, project, t) {
   const max = Number(d.max) || 0;
   const v = min + n * (max - min);
   const out = Object.assign({}, f);
+  const key = String(Math.round(sigValue));
   if (d.effect === 'color') {
-    const colors = Array.isArray(d.colors) && d.colors.length ? d.colors : ['green', 'yellow', 'red'];
-    const idx = n < 1 / 3 ? 0 : n < 2 / 3 ? 1 : 2;
-    out.color = colors[idx] || 'main';
+    if (d.colorMap && typeof d.colorMap[key] === 'string') out.color = d.colorMap[key];
+    else {
+      const colors = Array.isArray(d.colors) && d.colors.length ? d.colors : ['green', 'yellow', 'red'];
+      const idx = n < 1 / 3 ? 0 : n < 2 / 3 ? 1 : 2;
+      out.color = colors[idx] || 'main';
+    }
     return out;
   }
   if (d.effect === 'text') {
     const dec = clamp(Number(d.decimals) || 0, 0, 3);
-    if (out.type === 'text') out.text = Number(sigValue).toFixed(dec);
+    if (d.textMap && typeof d.textMap[key] === 'string') {
+      if (out.type === 'text') out.text = d.textMap[key];
+      if (d.colorMap && typeof d.colorMap[key] === 'string') out.color = d.colorMap[key];
+    } else if (out.type === 'text') out.text = Number(sigValue).toFixed(dec);
     else if (out.type === 'int') out.value = Math.round(sigValue);
     else if (out.type === 'float') out.value = Number(sigValue.toFixed(3));
     return out;
@@ -156,5 +191,15 @@ function timeline(project, figs, duration, step) {
   return out;
 }
 
-RMU.Dynamic = { DEFAULT_SIGNALS, WAVES, EFFECTS, normalize, ensure, byId, sample, value, apply, timeline, baseValue, normalizeDyn };
+function merge(project, signals) {
+  const dyn = ensure(project);
+  if (!Array.isArray(signals)) return dyn;
+  const normalized = normalize({ signals }).signals;
+  for (const sig of normalized) {
+    if (!dyn.signals.some(s => s.id === sig.id)) dyn.signals.push(sig);
+  }
+  return dyn;
+}
+
+RMU.Dynamic = { DEFAULT_SIGNALS, WAVES, EFFECTS, normalize, ensure, byId, sample, value, apply, timeline, baseValue, normalizeDyn, merge };
 })();

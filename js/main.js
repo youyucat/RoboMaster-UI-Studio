@@ -888,6 +888,7 @@ function allPresetGroups() {
   const built = RMU.presetGroups();
   const groups = {};
   if (built['战队整机']) groups['战队整机'] = built['战队整机'];
+  if (built['串口联动']) groups['串口联动'] = built['串口联动'];
   const shared = RMU.sharedComponents || [];
   if (shared.length) groups['共享组件'] = shared;
   const customs = RMU.customPresets.list();
@@ -1044,6 +1045,11 @@ function openPresetModal(p) {
     closeModal('#modalConfirm');
     const figs = p.build(params);
     Model.insertFigures(figs);
+    if (p.signals && RMU.Dynamic) {
+      RMU.Dynamic.merge(Model.s.project, p.signals);
+      Model.scheduleSave();
+      Model.emit({ meta: true });
+    }
     toast(p.analysis
       ? `已套用「${p.name}」${figs.length} 个对象 · 按功能分组，Ctrl+Z 可撤销`
       : `已插入「${p.name}」(${figs.length} 个图形)`);
