@@ -85,6 +85,7 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | RoboGrinder C 状态 | PASS：7 项（底盘/小陀螺/CV/枪管/弹舱/CV 反馈/990 颜色），OFF/AID/LOCK 与 NORM/BOOST 按源码坐标移动高亮框 |
 | 几何状态刷新后保持 | PASS：信号 ID ≤24 字符，刷新后 `geomMap` 绑定不退化到默认信号 |
 | 导入文字等宽格排版 | PASS：字符按 fontSize 步进，状态框与 C 字符串槽位对齐 |
+| GitHub Pages 公开站点导入 | PASS：`youyucat.github.io/RoboMaster-UI-Studio` 载入 `?v=20261130cn`，RoboGrinder 34 图 / 7 C 状态 / 默认 NORM 框坐标 1430 正确，无控制台异常 |
 | 导入工程 / 导入组件按钮区分 | PASS |
 | 右栏属性独占 + 底部折叠校验/协议 + GitHub Star 入口 | PASS，1280×720 / 1280×560 无横向溢出 |
 | 属性面板滚动不遮挡底部统计 | PASS |
