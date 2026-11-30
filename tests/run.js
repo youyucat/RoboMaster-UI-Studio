@@ -77,6 +77,23 @@ test('dynamic: timeline 步数与文本效果', () => {
   assert.ok(steps.every(s => s.figs[0].name === 'T01'));
 });
 
+test('dynamic: step 信号 + 文本/颜色映射 + 固定注入', () => {
+  const p = RMU.emptyProject();
+  p.dynamic = RMU.Dynamic.normalize({ signals: [
+    { id: 'mode', name: '模式', min: 0, max: 2, period: 4, wave: 'step', steps: [0, 1, 2] },
+    { id: 'aim', name: '自瞄', min: 0, max: 1, period: 4, wave: 'step', steps: [0, 1] },
+  ], overrides: { aim: 1 } });
+  const f = { name: 'S01', type: 'text', x: 0, y: 0, fontSize: 20, text: '', width: 2, color: 'white', layer: 0,
+    dyn: { enabled: true, signal: 'mode', effect: 'text', min: 0, max: 2, decimals: 0,
+      textMap: { 0: 'OFF', 1: 'ON', 2: 'AUTO' }, colorMap: { 0: 'white', 1: 'green', 2: 'cyan' } } };
+  assert.strictEqual(RMU.Dynamic.apply(f, p, 0).text, 'OFF');
+  assert.strictEqual(RMU.Dynamic.apply(f, p, 3).text, 'AUTO');
+  assert.strictEqual(RMU.Dynamic.apply(f, p, 3).color, 'cyan');
+  const a = { name: 'A01', type: 'round', x: 0, y: 0, r: 10, width: 2, color: 'white', layer: 0,
+    dyn: { enabled: true, signal: 'aim', effect: 'color', min: 0, max: 1, colorMap: { 0: 'white', 1: 'green' } } };
+  assert.strictEqual(RMU.Dynamic.apply(a, p, 3).color, 'green');
+});
+
 test('rmui: export/import 保留 meta 与图形', () => {
   const p = RMU.emptyProject();
   p.frames.default = fixtures.map(f => Object.assign({}, f));

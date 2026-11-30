@@ -26,7 +26,9 @@ const EFFECTS = [
   { key: 'r', label: '半径' },
   { key: 'rx', label: '横轴' },
   { key: 'ry', label: '纵轴' },
+  { key: 'a0', label: '起始角' },
   { key: 'a1', label: '结束角' },
+  { key: 'width', label: '线宽' },
   { key: 'fontSize', label: '字号' },
   { key: 'text', label: '文本数值' },
   { key: 'color', label: '颜色档位' },
@@ -64,7 +66,14 @@ function normalize(raw) {
       unit: text(s.unit, 12),
     });
   }
-  return { signals };
+  const overrides = {};
+  if (raw && raw.overrides && typeof raw.overrides === 'object') {
+    for (const id of Object.keys(raw.overrides)) {
+      const v = Number(raw.overrides[id]);
+      if (Number.isFinite(v)) overrides[id] = v;
+    }
+  }
+  return { signals, overrides };
 }
 function ensure(project) {
   if (!project) return null;
@@ -132,7 +141,7 @@ function normalizeDyn(f, project) {
   };
 }
 function baseValue(f, effect) {
-  if (['x', 'y', 'x2', 'y2', 'r', 'rx', 'ry', 'a1', 'fontSize'].includes(effect)) {
+  if (['x', 'y', 'x2', 'y2', 'r', 'rx', 'ry', 'a0', 'a1', 'width', 'fontSize'].includes(effect)) {
     if (f[effect] !== undefined) return Number(f[effect]) || 0;
     if (effect === 'x2' && f.x !== undefined) return Number(f.x) + 100;
     if (effect === 'y2' && f.y !== undefined) return Number(f.y) + 100;
@@ -145,8 +154,11 @@ function apply(f, project, t) {
   const sig = (project.dynamic && project.dynamic.signals || []).find(s => s.id === d.signal)
     || (project.dynamic && project.dynamic.signals || [])[0];
   if (!sig) return f;
-  const n = sample(sig, t);
-  const sigValue = value(sig, t);
+  const ov = project.dynamic && project.dynamic.overrides && Object.prototype.hasOwnProperty.call(project.dynamic.overrides, sig.id)
+    ? Number(project.dynamic.overrides[sig.id]) : null;
+  const hasOverride = ov !== null && Number.isFinite(ov);
+  const n = hasOverride ? Math.max(0, Math.min(1, (ov - Number(sig.min)) / ((Number(sig.max) - Number(sig.min)) || 1))) : sample(sig, t);
+  const sigValue = hasOverride ? ov : value(sig, t);
   const min = Number(d.min) || 0;
   const max = Number(d.max) || 0;
   const v = min + n * (max - min);
@@ -171,7 +183,8 @@ function apply(f, project, t) {
     else if (out.type === 'float') out.value = Number(sigValue.toFixed(3));
     return out;
   }
-  if (d.effect === 'a1') out.a1 = ((Math.round(v) % 360) + 360) % 360;
+  if (d.effect === 'a0' || d.effect === 'a1') out[d.effect] = ((Math.round(v) % 360) + 360) % 360;
+  else if (d.effect === 'width') out.width = Math.max(1, Math.min(RMU.LIMITS.widthMax, Math.round(v)));
   else if (d.effect === 'fontSize') out.fontSize = Math.max(1, Math.min(RMU.LIMITS.fontSizeMax, Math.round(v)));
   else if (d.effect === 'r') out.r = Math.max(0, Math.min(RMU.LIMITS.radiusMax, Math.round(v)));
   else if (d.effect === 'rx' || d.effect === 'ry' || d.effect === 'x2' || d.effect === 'y2' || d.effect === 'x' || d.effect === 'y') {

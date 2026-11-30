@@ -53,7 +53,6 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | 串口回环自检 | PASS：当前帧 42 图 / 12 包 / 990B；固定样例 8 图 / 3 包 / 195B |
 | 组件导出/导入/共享索引 fixture | PASS（fixture 已清理） |
 | 工程树 C 代码 / 动态逻辑节点 | PASS |
-| RC 串口联动预设：20 图 / 9 动态绑定 / 信号合并，播放文字/颜色/热量变化 | PASS（SPIN=CONST、FRICT=ON、LOAD= SINGLE、TIER=ECO、AIM=green、HEAT=229） |
 | 1280×560 布局 | PASS，操作栏与弹窗无横向溢出 |
 | 控制台未捕获异常 | 0（测试路径） |
 
@@ -85,4 +84,4 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 - GitHub 仓库：https://github.com/youyucat/RoboMaster-UI-Studio
 - GitHub Pages：https://youyucat.github.io/RoboMaster-UI-Studio/
 - Pages 已按 `main` 分支根目录构建成功（HTTP 200）；入口、CSS、JS、`shared/index.json`、介绍帖 docx 均可访问。
-- 公开站点实际加载：标题正确、`Model`/`ProjectStore` 初始化、44 个预设、共享索引请求成功、控制台零未捕获异常。
+- 公开站点实际加载：标题正确、`Model`/`ProjectStore` 初始化、43 个预设、共享索引请求成功、控制台零未捕获异常。

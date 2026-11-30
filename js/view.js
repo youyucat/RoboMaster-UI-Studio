@@ -24,6 +24,8 @@ const View = {
   hover: null,
   runtime: null,    // 播放时: 运行时图形列表(替代编辑内容)
   snapEnabled: true,/* 吸附/对齐辅助线 */
+  currentColor: 'main', /* 新图形颜色, 由绘制工具面板选择 */
+  currentWidth: 3,      /* 新图形线宽 */
   guides: [],       // [{axis:'x'|'y', pos}] 当前拖动中的对齐线
   drilledGroup: null, /* 双击进入组件后: 正在编辑的组件组 ID */
   inlineEditName: null, /* 内联文字编辑中的图形名: 画布暂不绘制, 由 HTML 输入框接管 */
@@ -140,10 +142,25 @@ const View = {
         }
         return;
       }
+      if (this.tool === 'eraser') {
+        this.dragging = { mode: 'erase', names: [] };
+        const f = figAt(sx, sy);
+        if (f) this.dragging.names.push(f.name);
+        return;
+      }
+      if (this.tool === 'eyedropper') {
+        const f = figAt(sx, sy);
+        if (f) {
+          this.currentColor = f.color || 'main';
+          if (this.onColorPick) this.onColorPick(this.currentColor);
+        }
+        return;
+      }
       /* 绘制工具: 记录起点(可吸附到其他图元/屏幕中心) */
       let [px, py] = this.toProto(sx, sy);
       if (!e.altKey) [px, py] = this.snapPoint(px, py, new Set());
       this.dragging = { mode: 'draw', tool: this.tool, px0: clampC(px), py0: clampC(py), px: px, py: py, moved: false };
+      if (this.tool === 'pencil') this.dragging.points = [[clampC(px), clampC(py)]];
     });
 
     cv.addEventListener('pointermove', e => {
@@ -161,7 +178,11 @@ const View = {
         if (!!wasHover !== !!this.hover) this.invalidate();
         return;
       }
-      if (d.mode === 'pan') {
+      if (d.mode === 'erase') {
+        const f = figAt(sx, sy);
+        if (f && !d.names.includes(f.name)) d.names.push(f.name);
+        this.invalidate();
+      } else if (d.mode === 'pan') {
         this.panX = d.panX + (sx - d.sx);
         this.panY = d.panY + (sy - d.sy);
         this.invalidate();
@@ -227,6 +248,14 @@ const View = {
           }
         }
         d.px = px; d.py = py;
+        if (d.tool === 'pencil' && d.points) {
+          const last = d.points[d.points.length - 1];
+          if (!last || Math.hypot(px - last[0], py - last[1]) >= 1) {
+            d.points.push([clampC(px), clampC(py)]);
+            if (d.points.length > 240) d.points.shift();
+            d.moved = true;
+          }
+        }
         if (Math.abs(px - d.px0) > 2 || Math.abs(py - d.py0) > 2) d.moved = true;
         this.invalidate();
       } else if (d.mode === 'rubber') {
@@ -244,9 +273,19 @@ const View = {
       if (this.tool === 'select') cv.style.cursor = 'default';
       if (!d) return;
       const [sx, sy] = ptr(e);
-      if (d.mode === 'draw') {
-        const fig = this.figureFromDraw(d, e.shiftKey);
-        if (fig) { const created = Model.addFigure(fig); Model.select([created.name]); if (this.onToolDone) this.onToolDone(created); }
+      if (d.mode === 'erase') {
+        if (d.names.length) Model.removeFigures(d.names);
+        this.invalidate();
+      } else if (d.mode === 'draw') {
+        const figs = this.figuresFromDraw(d, e.shiftKey);
+        if (figs.length === 1) {
+          const created = Model.addFigure(figs[0]);
+          Model.select([created.name]);
+          if (this.onToolDone) this.onToolDone(created);
+        } else if (figs.length > 1) {
+          const created = Model.insertFigures(figs);
+          Model.select(created.map(f => f.name));
+        }
         this.invalidate();
       } else if (d.mode === 'rubber') {
         /* 框选 */
@@ -344,7 +383,11 @@ const View = {
   setRuntime(list) { this.runtime = list; this.invalidate(); },
 
   figureFromDraw(d, uniform) {
-    const base = { layer: Model.curFigs().length ? Math.min(9, Model.protoSummary().maxLayer + 1) : 0, color: 'main', width: 3 };
+    const base = {
+      layer: Model.curFigs().length ? Math.min(9, Model.protoSummary().maxLayer + 1) : 0,
+      color: this.currentColor || 'main',
+      width: Math.max(1, Math.min(L.widthMax, Math.round(this.currentWidth) || 3)),
+    };
     const [px0, py0, px, py] = [d.px0, d.py0, clampC(d.px), clampC(d.py)];
     switch (d.tool) {
       case 'line': return { ...base, type: 'line', x: px0, y: py0, x2: px, y2: py };
@@ -369,6 +412,102 @@ const View = {
       case 'float': return { ...base, type: 'float', x: px0, y: py0, fontSize: 24, value: 0, width: 2 };
     }
     return null;
+  },
+
+  /* 把一次拖拽转换成 1 个或多个协议图形；组合形状用 _groupKey 保持同组 */
+  figuresFromDraw(d, uniform) {
+    const simple = this.figureFromDraw(d, uniform);
+    if (simple) return [simple];
+    const [rawX0, rawY0, rawX1, rawY1] = [d.px0, d.py0, d.px, d.py];
+    const x0 = clampC(Math.min(rawX0, rawX1)), x1 = clampC(Math.max(rawX0, rawX1));
+    const y0 = clampC(Math.min(rawY0, rawY1)), y1 = clampC(Math.max(rawY0, rawY1));
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const w = x1 - x0, h = y1 - y0;
+    const base = {
+      layer: Model.curFigs().length ? Math.min(9, Model.protoSummary().maxLayer + 1) : 0,
+      color: this.currentColor || 'main',
+      width: Math.max(1, Math.min(L.widthMax, Math.round(this.currentWidth) || 3)),
+      _groupKey: 'shape',
+    };
+    const line = (ax, ay, bx, by) => ({ ...base, type: 'line', x: Math.round(ax), y: Math.round(ay), x2: Math.round(bx), y2: Math.round(by) });
+    const poly = (pts, closed = true) => {
+      const out = [];
+      for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        if (a[0] !== b[0] || a[1] !== b[1]) out.push(line(a[0], a[1], b[0], b[1]));
+      }
+      return out;
+    };
+
+    if (d.tool === 'pencil') {
+      const pts = d.points || [];
+      if (pts.length < 2 || Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]) < 2) return [];
+      const out = [];
+      for (let i = 1; i < pts.length; i++) {
+        if (pts[i][0] !== pts[i - 1][0] || pts[i][1] !== pts[i - 1][1]) out.push(line(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
+      }
+      return out;
+    }
+    if (w < 3 || h < 3) return [];
+
+    if (d.tool === 'triangle') return poly([[cx, y1], [x1, y0], [x0, y0]]);
+    if (d.tool === 'diamond') return poly([[cx, y1], [x1, cy], [cx, y0], [x0, cy]]);
+    if (d.tool === 'pentagon' || d.tool === 'hexagon') {
+      const n = d.tool === 'pentagon' ? 5 : 6;
+      const rx = w / 2, ry = h / 2, pts = [];
+      for (let i = 0; i < n; i++) {
+        const a = Math.PI / 2 + i * Math.PI * 2 / n;
+        pts.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
+      }
+      return poly(pts);
+    }
+    if (d.tool === 'star') {
+      const rx = w / 2, ry = h / 2, pts = [];
+      for (let i = 0; i < 10; i++) {
+        const a = Math.PI / 2 + i * Math.PI / 5;
+        const r = i % 2 ? 0.44 : 1;
+        pts.push([cx + rx * r * Math.cos(a), cy + ry * r * Math.sin(a)]);
+      }
+      return poly(pts);
+    }
+    if (d.tool === 'arrow') {
+      const head = Math.min(Math.max(w, h) * 0.32, 60);
+      if (w >= h) {
+        const dir = rawX1 >= rawX0 ? 1 : -1;
+        const tip = dir > 0 ? x1 : x0, baseX = tip - dir * head;
+        const top = cy + h * 0.28, bot = cy - h * 0.28;
+        const pts = dir > 0
+          ? [[x0, top], [baseX, top], [baseX, y1], [tip, cy], [baseX, y0], [baseX, bot], [x0, bot]]
+          : [[x1, top], [baseX, top], [baseX, y1], [tip, cy], [baseX, y0], [baseX, bot], [x1, bot]];
+        return poly(pts);
+      }
+      const dir = rawY1 >= rawY0 ? 1 : -1;
+      const tip = dir > 0 ? y1 : y0, baseY = tip - dir * head;
+      const left = cx - w * 0.28, right = cx + w * 0.28;
+      const pts = dir > 0
+        ? [[left, y0], [left, baseY], [x0, baseY], [cx, tip], [x1, baseY], [right, baseY], [right, y0]]
+        : [[left, y1], [left, baseY], [x0, baseY], [cx, tip], [x1, baseY], [right, baseY], [right, y1]];
+      return poly(pts);
+    }
+    if (d.tool === 'roundrect') {
+      const r = Math.max(2, Math.min(w, h) * 0.2);
+      const out = [];
+      if (w > 2 * r) {
+        out.push(line(x0 + r, y1, x1 - r, y1));
+        out.push(line(x0 + r, y0, x1 - r, y0));
+      }
+      if (h > 2 * r) {
+        out.push(line(x0, y0 + r, x0, y1 - r));
+        out.push(line(x1, y0 + r, x1, y1 - r));
+      }
+      const arc = (ax, ay, a0, a1) => ({ ...base, type: 'arc', x: Math.round(ax), y: Math.round(ay), rx: Math.round(r), ry: Math.round(r), a0, a1 });
+      out.push(arc(x1 - r, y1 - r, 0, 90));
+      out.push(arc(x1 - r, y0 + r, 90, 180));
+      out.push(arc(x0 + r, y0 + r, 180, 270));
+      out.push(arc(x0 + r, y1 - r, 270, 359));
+      return out;
+    }
+    return [];
   },
 
   /* ---- 手柄 ---- */
@@ -643,8 +782,10 @@ const View = {
     }
     /* 绘制预览 */
     if (d && d.mode === 'draw' && d.moved) {
-      const tmp = this.figureFromDraw(d, false);
-      if (tmp) { ctx.globalAlpha = 0.65; this.drawFigure(tmp); ctx.globalAlpha = 1; }
+      const previews = this.figuresFromDraw(d, false);
+      ctx.globalAlpha = 0.65;
+      for (const tmp of previews) this.drawFigure(tmp);
+      ctx.globalAlpha = 1;
     }
     /* 选中: 虚线框 + 手柄 */
     for (const n of Model.s.selected) {

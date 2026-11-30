@@ -713,7 +713,7 @@ function renderLogicRows() {
   if (!box) return;
   box.innerHTML = '';
   const head = el('div', 'logic-row logic-head');
-  ['信号名', '最小', '最大', '周期 s', '波形', '单位', ''].forEach(t => head.appendChild(el('span', null, t)));
+  ['信号名', '最小', '最大', '周期 s', '波形', '单位', '步值', '固定值', ''].forEach(t => head.appendChild(el('span', null, t)));
   box.appendChild(head);
   for (const sig of logicDraft) {
     const row = el('div', 'logic-row');
@@ -729,12 +729,25 @@ function renderLogicRows() {
     }
     wave.value = sig.wave;
     const unit = el('input'); unit.className = 'logic-input'; unit.value = sig.unit || ''; unit.maxLength = 12;
+    const steps = el('input');
+    steps.className = 'logic-input logic-steps';
+    steps.value = Array.isArray(sig.steps) ? sig.steps.join(',') : '';
+    steps.placeholder = '0,1,2';
+    steps.title = 'step 波形的循环状态值，逗号分隔';
+    const ov = el('input');
+    ov.className = 'logic-input logic-override';
+    ov.type = 'number';
+    ov.step = '1';
+    ov.placeholder = '自动';
+    const n = (Model.s.project.dynamic.overrides || {})[sig.id];
+    ov.value = typeof n === 'number' ? n : '';
+    ov.title = '非空时固定为该值（模拟串口状态）';
     const del = el('button', 'tree-del logic-del', '×'); del.type = 'button'; del.title = '删除信号';
     del.addEventListener('click', () => {
       logicDraft = logicDraft.filter(x => x.id !== sig.id);
       renderLogicRows();
     });
-    row.append(name, min, max, period, wave, unit, del);
+    row.append(name, min, max, period, wave, unit, steps, ov, del);
     box.appendChild(row);
   }
 }
@@ -759,10 +772,16 @@ function applyLogicFromDraft() {
       wave: row.querySelector('.logic-wave').value,
       phase: typeof old.phase === 'number' ? old.phase : 0,
       unit: (row.children[5].value || '').trim().slice(0, 12),
+      steps: String(row.children[6].value || '').split(',').map(v => Number(v.trim())).filter(v => Number.isFinite(v)).slice(0, 16),
     };
   });
+  const overrides = {};
+  for (const row of rows) {
+    const raw = row.children[7].value;
+    if (raw !== '' && Number.isFinite(Number(raw))) overrides[row.dataset.id] = Number(raw);
+  }
   Model.pushHistory();
-  Model.s.project.dynamic = RMU.Dynamic.normalize({ signals });
+  Model.s.project.dynamic = RMU.Dynamic.normalize({ signals, overrides });
   Model.scheduleSave();
   Model.emit({ meta: true });
   logicDraft = JSON.parse(JSON.stringify(Model.s.project.dynamic.signals));
@@ -770,7 +789,7 @@ function applyLogicFromDraft() {
   return signals.length;
 }
 $('#logicAdd')?.addEventListener('click', () => {
-  logicDraft.push({ id: 'sig_' + Date.now().toString(36), name: '新信号', min: 0, max: 100, period: 4, wave: 'sine', unit: '', phase: 0 });
+  logicDraft.push({ id: 'sig_' + Date.now().toString(36), name: '新信号', min: 0, max: 100, period: 4, wave: 'sine', steps: [0, 100], unit: '', phase: 0 });
   renderLogicRows();
 });
 $('#logicSave')?.addEventListener('click', () => {
@@ -873,13 +892,56 @@ $('#robotId').addEventListener('change', e => {
 
 /* ============ 工具 ============ */
 function renderTools() {
-  $$('#toolGrid .tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === Model.s.tool));
+  $$('#leftDraw .tool-btn[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === Model.s.tool));
 }
-$$('#toolGrid .tool-btn').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+$$('#leftDraw .tool-btn[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
 function setTool(t) {
   Model.s.tool = t;
   View.setTool(t);
   renderTools();
+}
+function renderDrawColors() {
+  const box = $('#drawColors');
+  if (!box) return;
+  box.innerHTML = '';
+  const cur = View.currentColor || 'main';
+  for (const c of RMU.COLORS) {
+    const b = el('button', 'draw-swatch' + (cur === c.key ? ' active' : ''));
+    b.type = 'button';
+    b.title = c.label;
+    b.dataset.color = c.key;
+    if (c.key === 'main') b.innerHTML = '<i></i><i></i>';
+    else b.style.background = c.rgb;
+    b.addEventListener('click', () => {
+      View.currentColor = c.key;
+      renderDrawColors();
+    });
+    box.appendChild(b);
+  }
+  const custom = el('input', 'draw-custom');
+  custom.type = 'color';
+  custom.title = '自定义颜色（导出时映射到最近协议色）';
+  custom.value = cur[0] === '#' ? cur : '#FF5A36';
+  custom.addEventListener('input', () => {
+    View.currentColor = custom.value;
+    renderDrawColors();
+  });
+  box.appendChild(custom);
+}
+function initDrawControls() {
+  View.currentColor = View.currentColor || 'main';
+  View.currentWidth = View.currentWidth || 3;
+  renderDrawColors();
+  const w = $('#drawWidth');
+  if (w) {
+    w.value = View.currentWidth;
+    $('#drawWidthVal').textContent = String(View.currentWidth);
+    w.addEventListener('input', () => {
+      View.currentWidth = Math.max(1, Math.min(30, +w.value || 3));
+      $('#drawWidthVal').textContent = String(View.currentWidth);
+    });
+  }
+  View.onColorPick = c => { View.currentColor = c; renderDrawColors(); };
 }
 
 /* ============ 预设 ============ */
@@ -1200,6 +1262,20 @@ function rebuildPropPanel() {
     panel.appendChild(el('p', 'prop-placeholder', '角度约定: 0° 在 12 点钟方向, 顺时针增加。可用画布手柄直接拖拽两端。'));
   }
 }
+function mapToText(map) {
+  if (!map || typeof map !== 'object') return '';
+  return Object.keys(map).map(k => `${k}:${map[k]}`).join(', ');
+}
+function parseMapText(text) {
+  const out = {};
+  for (const part of String(text || '').split(',')) {
+    const i = part.indexOf(':');
+    if (i < 0) continue;
+    const k = part.slice(0, i).trim(), v = part.slice(i + 1).trim();
+    if (k && v) out[k] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
 function defaultDynFor(f) {
   const dyn = RMU.Dynamic.ensure(Model.s.project);
   const sig = dyn.signals[0];
@@ -1263,6 +1339,31 @@ function buildDynSection(f) {
   effSel.addEventListener('change', () => update({ effect: effSel.value }));
   effRow.appendChild(effSel);
   details.appendChild(effRow);
+
+  if (d.effect === 'text') {
+    const mapRow = el('div', 'field');
+    mapRow.appendChild(el('span', null, '状态文本'));
+    const mapIn = el('input');
+    mapIn.type = 'text';
+    mapIn.value = mapToText(d.textMap);
+    mapIn.placeholder = '0:OFF, 1:ON, 2:AUTO';
+    mapIn.title = '按信号值匹配文本（值:文本，逗号分隔）';
+    mapIn.addEventListener('change', () => update({ textMap: parseMapText(mapIn.value) }));
+    mapRow.appendChild(mapIn);
+    details.appendChild(mapRow);
+  }
+  if (d.effect === 'text' || d.effect === 'color') {
+    const cRow = el('div', 'field');
+    cRow.appendChild(el('span', null, '状态颜色'));
+    const cIn = el('input');
+    cIn.type = 'text';
+    cIn.value = mapToText(d.colorMap);
+    cIn.placeholder = '0:white, 1:green';
+    cIn.title = '按信号值匹配协议颜色（值:颜色，逗号分隔）';
+    cIn.addEventListener('change', () => update({ colorMap: parseMapText(cIn.value) }));
+    cRow.appendChild(cIn);
+    details.appendChild(cRow);
+  }
 
   const range = el('div', 'field');
   range.appendChild(el('span', null, '最小/最大'));
@@ -2315,7 +2416,7 @@ From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像�
 <p>顶部「绘制 / 工程 / 图层 / 组件」切换左栏内容；工程树只显示工程与帧，图层由「图层」模式进入。</p>
 <p>工程与帧行：单击选中，<kbd>F2</kbd> 或双击改名，<kbd>Enter</kbd> 打开；删除按钮在行尾悬停出现。导入总是新增工程，不覆盖当前设计。</p>
 <h3>动态 UI / C 代码</h3>
-<p>选中图形 → 属性面板「动态绑定」启用信号与效果；工程树「动态逻辑」编辑信号波形、周期和范围，保存后播放即可联动。</p>
+<p>选中图形 → 属性面板「动态绑定」启用信号与效果；可填「状态文本 / 状态颜色」映射（如 0:OFF, 1:ON）。工程树「动态逻辑」编辑信号波形/周期/范围、step 步值和固定注入值，保存后播放即可联动。</p>
 <p>工程树「C 代码」打开工程内编辑器：可改 <span class="mono-x">rm_ui.h / rm_ui.c / README / CMakeLists</span>，保存后导出优先使用工程内版本；「重新生成」按当前设计覆盖草稿。</p>
 <h3>快捷键</h3>
 <p><kbd>V</kbd> 选择 <kbd>L</kbd> 直线 <kbd>R</kbd> 矩形 <kbd>C</kbd> 圆 <kbd>E</kbd> 椭圆 <kbd>A</kbd> 弧 <kbd>T</kbd> 字符 <kbd>I</kbd> 整数 <kbd>F</kbd> 浮点 ·
@@ -2334,6 +2435,7 @@ renderHistoryButtons();
 renderProjects();
 renderFrameTabs();
 renderTools();
+initDrawControls();
 renderPresets();
 if (RMU.loadSharedComponents) {
   RMU.loadSharedComponents().then(list => { if (list.length) renderPresets(); }).catch(() => {});

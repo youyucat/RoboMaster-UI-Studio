@@ -1450,7 +1450,7 @@ kbd {
 .logic-signals { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow-y: auto; }
 .logic-row {
   display: grid;
-  grid-template-columns: minmax(80px, 1.4fr) 64px 64px 64px 80px 54px 22px;
+  grid-template-columns: minmax(76px, 1.2fr) 52px 52px 52px 68px 42px 78px 52px 22px;
   align-items: center;
   gap: 4px;
 }
@@ -1475,7 +1475,7 @@ kbd {
 .logic-del { display: inline-flex; align-items: center; justify-content: center; }
 .logic-actions { display: flex; gap: 7px; justify-content: flex-end; margin-top: 2px; }
 @media (max-width: 700px) {
-  .logic-row { grid-template-columns: 1.3fr 1fr 1fr 1fr 1fr 1fr 22px; }
+  .logic-row { grid-template-columns: 1.2fr 1fr 1fr 1fr 1fr 1fr 1.3fr 1fr 22px; }
   .logic-head { display: none; }
 }
 
@@ -1520,3 +1520,45 @@ kbd {
   font-family: var(--font-data);
   font-size: 10.5px;
 }
+
+/* 绘制模式扩展: 形状/画笔/颜色 */
+#leftDraw { overflow-y: auto; }
+.draw-section { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--line); }
+.draw-section-title {
+  margin-bottom: 5px;
+  color: var(--text-low);
+  font-size: 10px;
+  letter-spacing: 0.3px;
+}
+.shape-grid { grid-template-columns: repeat(4, 1fr); }
+.shape-grid .tool-btn { padding: 6px 2px 4px; }
+.shape-grid .tool-btn span { font-size: 10px; }
+.draw-colors { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.draw-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: var(--bg-panel-2);
+  color: var(--text-low);
+  cursor: pointer;
+  position: relative;
+  flex: none;
+}
+.draw-swatch.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--bg-panel); }
+.draw-swatch i { position: absolute; width: 8px; height: 8px; border-radius: 50%; top: 5px; }
+.draw-swatch i:first-child { left: 3px; background: #FF4546; }
+.draw-swatch i:last-child { right: 3px; background: #2FA8DF; }
+.draw-custom {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.draw-width { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--text-low); font-size: 10px; }
+.draw-width input { flex: 1; accent-color: var(--accent); }
+.draw-width b { width: 18px; text-align: right; color: var(--text-mid); font-family: var(--font-data); font-size: 10px; font-weight: 400; }
