@@ -317,8 +317,8 @@ class SerialSession {
     }
     this._emitState();
   }
-  startMirror() {
-    if (!this.connected) throw new Error('请先连接串口');
+  startMirror(force) {
+    if (!this.connected && !force) throw new Error('请先连接串口');
     if (this.mirroring) return;
     if (window.Runner && window.Runner.playing) window.Runner.stop();
     if (window.Model) window.Model.select([]);
@@ -431,6 +431,9 @@ function initSerialUI() {
   const virtualFields = $('#serialVirtualFields');
   const virtualUrl = $('#serialVirtualUrl');
   const serialHint = $('#serialHint');
+  const binFile = $('#serialBinFile');
+  const hexBox = $('#serialHexBox');
+  const hexInput = $('#serialHexInput');
   const session = new SerialSession({
     onLog: (level, text) => appendLog(level, text),
     onState: () => renderState(),
@@ -461,6 +464,78 @@ function initSerialUI() {
     if (connectBtn) connectBtn.textContent = virtual ? '连接虚拟口' : '连接串口';
     modeSel.disabled = session.connected || session.connecting;
   }
+  function parseHexText(text) {
+    const clean = String(text || '').replace(/0x/gi, '').replace(/[\s,:-]+/g, '');
+    if (!clean || clean.length % 2 || /[^0-9a-f]/i.test(clean)) return null;
+    const out = new Uint8Array(clean.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+  function split0301(bytes) {
+    const frames = [];
+    let i = 0;
+    while (i + 9 <= bytes.length) {
+      if (bytes[i] !== 0xA5) { i++; continue; }
+      const len = bytes[i + 1] | (bytes[i + 2] << 8);
+      const total = 9 + len;
+      if (i + total > bytes.length) break;
+      frames.push(bytes.subarray(i, i + total));
+      i += total;
+    }
+    return frames.length ? frames : [bytes];
+  }
+  let replayToken = 0;
+  let probeSeq = 0;
+  async function replayBytes(bytes, label) {
+    if (!bytes || !bytes.length) throw new Error('没有可回放的字节');
+    if (session.mirroring) session.stopMirror();
+    session.startMirror(true);
+    const frames = split0301(bytes);
+    const token = ++replayToken;
+    minimize();
+    appendLog('info', `本地回放 · ${label} · ${bytes.length}B / ${frames.length} 包`);
+    for (const frame of frames) {
+      if (token !== replayToken || !session.mirroring) break;
+      session.feed(frame);
+      await new Promise(r => setTimeout(r, 25));
+    }
+    if (token === replayToken) {
+      appendLog('info', `本地回放完成 · 画布 ${session.mirror.size} 图`);
+      if (session.mismatch) appendLog('warn', `${session.mismatch} 包被「只接收本机包」过滤；需要时取消勾选`);
+      renderState();
+    }
+  }
+  async function probeBridge() {
+    const hint = $('#serialBridgeHint');
+    if (!hint) return;
+    if (session.connected) { hint.textContent = '已连接'; hint.classList.add('ok'); return; }
+    const url = virtualUrl.value.trim();
+    hint.textContent = '正在检测本机网桥…';
+    hint.classList.remove('ok');
+    const seq = ++probeSeq;
+    const ok = await new Promise(resolve => {
+      let settled = false;
+      let ws;
+      const finish = value => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (ws) {
+          ws.onopen = ws.onerror = ws.onclose = null;
+          try { ws.close(); } catch (_) {}
+        }
+        resolve(value);
+      };
+      const timer = setTimeout(() => finish(false), 1200);
+      try { ws = new WebSocket(url); } catch (_) { finish(false); return; }
+      ws.onopen = () => finish(true);
+      ws.onerror = () => finish(false);
+      ws.onclose = () => finish(false);
+    });
+    if (seq !== probeSeq) return;
+    hint.textContent = ok ? '✓ 已发现网桥，可以直接连接；连接后自动开始监视' : '未发现网桥：先运行 node tools/vserial-bridge.js';
+    hint.classList.toggle('ok', ok);
+  }
   function renderState(st) {
     st = st || {};
     const virtual = modeSel.value === 'virtual';
@@ -477,6 +552,11 @@ function initSerialUI() {
     $('#serialMirror').disabled = !connected;
     $('#serialMirror').textContent = session.mirroring ? '停止监视' : '开始监视';
     $('#serialRobotId').textContent = String(Model.s.project.robotId || 1);
+    const bridgeHint = $('#serialBridgeHint');
+    if (bridgeHint && virtual && connected) {
+      bridgeHint.textContent = session.mirroring ? '✓ 已连接，正在监视' : '✓ 已连接';
+      bridgeHint.classList.add('ok');
+    }
     if (st.tx && st.txTotal) $('#serialTx').textContent = `${st.tx}/${st.txTotal} 包 · ~${st.txBytes}B`;
     else if (!session.busy) $('#serialTx').textContent = '';
     applyMode();
@@ -555,6 +635,7 @@ function initSerialUI() {
     if (modeSel.value === 'web' && !('serial' in navigator)) {
       appendLog('warn', '当前浏览器不支持 Web Serial; 请用 Chrome/Edge + https/localhost, 或切换到虚拟串口');
     }
+    if (modeSel.value === 'virtual') probeBridge();
   }
   function minimize() {
     modal.hidden = true;
@@ -573,9 +654,23 @@ function initSerialUI() {
   }
   bind('btnSerial', open);
   bind('serialConnect', async () => {
+    probeSeq++;
     try {
       if (modeSel.value === 'virtual') {
-        await session.connectVirtual(virtualUrl.value);
+        let lastErr = null;
+        for (let i = 0; i < 4; i++) {
+          try { await session.connectVirtual(virtualUrl.value); lastErr = null; break; }
+          catch (e) {
+            lastErr = e;
+            if (i < 3) {
+              appendLog('warn', `网桥未就绪，${i + 1}/3 次重试…`);
+              await new Promise(r => setTimeout(r, 1000));
+            }
+          }
+        }
+        if (lastErr) throw lastErr;
+        if (!session.mirroring) session.startMirror();
+        minimize();
       } else {
         await session.connect({
           baudRate: +$('#serialBaud').value,
@@ -589,7 +684,11 @@ function initSerialUI() {
     }
     renderState();
   });
-  bind('serialDisconnect', async () => { await session.disconnect(); renderState(); });
+  bind('serialDisconnect', async () => {
+    await session.disconnect();
+    renderState();
+    if (modeSel.value === 'virtual') probeBridge();
+  });
   bind('serialSend', async () => {
     try {
       await session.sendFrame(Model.curFigs(), Model.s.project.robotId);
@@ -626,6 +725,96 @@ function initSerialUI() {
   });
   bind('serialClearLog', () => { logBox.textContent = ''; });
   bind('serialSelfTest', runSelfTest);
+  bind('serialLoopCurrent', async () => {
+    try {
+      const figs = Model.curFigs();
+      if (!figs.length) throw new Error('当前帧没有图形');
+      const bytes = RMU.concatFrames(RMU.frameToSerialFrames(figs, Model.s.project.robotId, 0));
+      await replayBytes(bytes, '当前帧');
+    } catch (e) {
+      appendLog('error', '回放失败: ' + (e && e.message || e));
+    }
+  });
+  bind('serialReplayBin', () => binFile.click());
+  binFile.addEventListener('change', async e => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      let bytes;
+      if (/\.(txt|hex)$/i.test(file.name)) {
+        bytes = parseHexText(await file.text());
+        if (!bytes) throw new Error('文件里没有合法十六进制');
+      } else {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      }
+      await replayBytes(bytes, file.name);
+    } catch (err) {
+      appendLog('error', '回放失败: ' + (err && err.message || err));
+    }
+  });
+  bind('serialHexToggle', () => {
+    if (!hexBox) return;
+    hexBox.hidden = !hexBox.hidden;
+    if (!hexBox.hidden) hexInput.focus();
+  });
+  bind('serialHexCancel', () => { if (hexBox) hexBox.hidden = true; });
+  bind('serialHexSend', async () => {
+    const bytes = parseHexText(hexInput.value);
+    if (!bytes) { appendLog('error', 'Hex 格式不对：需要偶数个十六进制字符'); return; }
+    if (hexBox) hexBox.hidden = true;
+    hexInput.value = '';
+    try { await replayBytes(bytes, '粘贴 Hex'); }
+    catch (e) { appendLog('error', '回放失败: ' + (e && e.message || e)); }
+  });
+  bind('serialCopyBridge', async () => {
+    const cmd = 'node tools/vserial-bridge.js';
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(cmd);
+      else throw new Error('clipboard unavailable');
+      appendLog('info', '已复制：' + cmd);
+    } catch (_) {
+      appendLog('warn', '复制失败，请手动执行：' + cmd);
+    }
+  });
+  bind('serialDownloadLauncher', () => {
+    const raw = 'https://raw.githubusercontent.com/youyucat/RoboMaster-UI-Studio/main/tools/vserial-bridge.js';
+    const bridgeUrl = location.protocol === 'file:' ? raw : new URL('tools/vserial-bridge.js', location.href).href;
+    const lines = [
+      '@echo off',
+      'chcp 65001 >nul',
+      'title RM UI vserial bridge',
+      'setlocal',
+      'where node >nul 2>nul',
+      'if errorlevel 1 (',
+      '  echo Node.js 18+ is required: https://nodejs.org/',
+      '  start "" "https://nodejs.org/"',
+      '  pause',
+      '  exit /b 1',
+      ')',
+      'set "DIR=%LOCALAPPDATA%\\RMUI"',
+      'if not exist "%DIR%" mkdir "%DIR%"',
+      'echo Downloading vserial bridge...',
+      `powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -UseBasicParsing -Uri '${bridgeUrl}' -OutFile '%DIR%\\vserial-bridge.js'"`,
+      'if errorlevel 1 (',
+      '  echo Failed to download vserial-bridge.js',
+      '  pause',
+      '  exit /b 1',
+      ')',
+      'echo Starting bridge on 127.0.0.1:8765 ...',
+      'node "%DIR%\\vserial-bridge.js"',
+      'pause',
+    ];
+    const blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'application/octet-stream' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '启动虚拟串口.bat';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    appendLog('info', '已下载「启动虚拟串口.bat」：双击运行后回到这里点「连接虚拟口」。需要 Node.js 18+');
+  });
   if (window.Model) window.Model.on(() => { if (!modal.hidden) renderState(); });
   $('#serialFilter').addEventListener('change', e => {
     session.filter = e.target.checked;
@@ -639,9 +828,11 @@ function initSerialUI() {
     appendLog('info', modeSel.value === 'virtual'
       ? '已切换到虚拟串口：先运行 node tools/vserial-bridge.js，再点「连接虚拟口」'
       : '已切换到真实串口：点「连接串口」选择 Web Serial 设备');
+    if (modeSel.value === 'virtual') probeBridge();
   });
   virtualUrl.addEventListener('change', () => {
     try { localStorage.setItem('rmu_serial_url', virtualUrl.value.trim()); } catch (_) {}
+    if (modeSel.value === 'virtual') probeBridge();
   });
   modal.addEventListener('click', e => {
     if (e.target.closest('[data-close]') || e.target.classList.contains('modal-backdrop')) {

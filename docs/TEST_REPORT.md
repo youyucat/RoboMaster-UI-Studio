@@ -94,6 +94,10 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | C 编辑器混合模式切换/重新生成/导出 | PASS，默认混合，静态/动态仍可选 |
 | 串口回环自检 | PASS：当前帧 42 图 / 12 包 / 990B；固定样例 8 图 / 3 包 / 195B |
 | 虚拟串口 TCP→WS 镜像 | PASS：网桥 127.0.0.1:8785/8786，90B 有效帧 → 2 图元上屏，日志 `RX 0x0101/0x0110` |
+| 虚拟串口一键连接 | PASS：连接后自动开始监视并收起面板，提示「✓ 已连接，正在监视」 |
+| 快速测试回放当前帧 | PASS：RoboGrinder 34 图 / 13 包一键镜像，右下迷你条显示「镜像中 · 34 图」 |
+| 快速测试 .bin / 粘贴 Hex | PASS：30B `.bin` → 1 图；90B Hex → 2 图，均反馈「本地回放完成」 |
+| 一键启动脚本 | PASS：下载内容含 Node 检查、桥文件下载、启动命令；未在干净机器实测 |
 | 虚拟串口反向发送 | PASS：仿真器「发送当前帧」→ TCP 客户端收到 14 包 / 1007B |
 | 虚拟串口 C 客户端 | PASS：`tools/vserial_tcp.h` MinGW `-Wall -Wextra -Werror` 编译并发送成功 |
 | 公开站 HTTPS → ws://127.0.0.1 | PASS：Chrome/Edge 内核允许 localhost WebSocket |

@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130cp">
+<link rel="stylesheet" href="css/style.css?v=20261130cu">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -305,8 +305,12 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
           </div>
           <div id="serialVirtualFields" hidden>
             <label class="serial-field"><span>桥地址</span><input class="serial-input" id="serialVirtualUrl" type="text" value="ws://127.0.0.1:8765/ws" spellcheck="false"></label>
-            <p class="serial-hint">本机运行 <code>node tools/vserial-bridge.js</code>；把你的工程字节发到 TCP <b>127.0.0.1:8766</b>。若用 com0com 虚拟串口对，桥可加 <code>--com COM5</code>。</p>
-            <p class="serial-hint">无需接线：测试程序写 0x0301 原始字节 → 网桥 → 本页解码并镜像。桥只监听 127.0.0.1。</p>
+            <p class="serial-hint" id="serialBridgeHint">正在检测本机网桥…</p>
+            <p class="serial-hint">本机运行 <code>node tools/vserial-bridge.js</code>，然后直接点右上角「连接虚拟口」；连接后自动开始监视。TCP 端口 <b>8766</b>，桥只监听 127.0.0.1。</p>
+            <div class="serial-actions">
+              <button class="btn btn-sm" id="serialDownloadLauncher">下载一键启动脚本</button>
+              <button class="btn btn-sm" id="serialCopyBridge">复制启动命令</button>
+            </div>
           </div>
           <div class="serial-field"><span>机器人 ID</span><b id="serialRobotId">1</b></div>
           <label class="serial-check"><input type="checkbox" id="serialFilter" checked> 只接收本机包</label>
@@ -326,6 +330,25 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
           <div class="serial-progress" id="serialRx"></div>
           <p class="serial-hint">监视时会清空画布运行时层，停止后恢复设计。</p>
         </section>
+      </div>
+      <div class="serial-quick">
+        <div class="serial-quick-copy">
+          <h3>快速测试</h3>
+          <p class="serial-hint">不用串口、不用网桥：把当前设计、<code>.bin</code> 或 Hex 直接喂给同一解码器并镜像到画布。</p>
+        </div>
+        <div class="serial-quick-actions">
+          <button class="btn btn-sm btn-primary" id="serialLoopCurrent">回放当前帧</button>
+          <button class="btn btn-sm" id="serialReplayBin">回放 .bin</button>
+          <button class="btn btn-sm" id="serialHexToggle">粘贴 Hex</button>
+          <input type="file" id="serialBinFile" accept=".bin,.txt,.hex" hidden>
+        </div>
+      </div>
+      <div class="serial-hexbox" id="serialHexBox" hidden>
+        <textarea id="serialHexInput" placeholder="粘贴 0x0301 十六进制，例如：A5 15 00 00 BC 01 03 01 01 01 00 01 ..."></textarea>
+        <div class="serial-hex-actions">
+          <button class="btn btn-sm btn-primary" id="serialHexSend">发送到画布</button>
+          <button class="btn btn-sm" id="serialHexCancel">取消</button>
+        </div>
       </div>
       <div class="serial-selftest">
         <div>
@@ -492,17 +515,17 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130cp"></script>
-<script src="js/dynamic.js?v=20261130cp"></script>
-<script src="js/codegen.js?v=20261130cp"></script>
-<script src="js/projects.js?v=20261130cp"></script>
-<script src="js/model.js?v=20261130cp"></script>
-<script src="js/view.js?v=20261130cp"></script>
-<script src="js/presets.js?v=20261130cp"></script>
-<script src="js/shared.js?v=20261130cp"></script>
-<script src="js/clogic.js?v=20261130cp"></script>
-<script src="js/cimport.js?v=20261130cp"></script>
-<script src="js/main.js?v=20261130cp"></script>
-<script src="js/serial.js?v=20261130cp"></script>
+<script src="js/protocol.js?v=20261130cu"></script>
+<script src="js/dynamic.js?v=20261130cu"></script>
+<script src="js/codegen.js?v=20261130cu"></script>
+<script src="js/projects.js?v=20261130cu"></script>
+<script src="js/model.js?v=20261130cu"></script>
+<script src="js/view.js?v=20261130cu"></script>
+<script src="js/presets.js?v=20261130cu"></script>
+<script src="js/shared.js?v=20261130cu"></script>
+<script src="js/clogic.js?v=20261130cu"></script>
+<script src="js/cimport.js?v=20261130cu"></script>
+<script src="js/main.js?v=20261130cu"></script>
+<script src="js/serial.js?v=20261130cu"></script>
 </body>
 </html>

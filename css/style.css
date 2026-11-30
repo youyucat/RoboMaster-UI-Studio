@@ -871,13 +871,47 @@ kbd {
   font-family: var(--font-data);
   font-size: 10.5px;
 }
+.serial-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .serial-field b { font-family: var(--font-data); color: var(--text-hi); font-weight: 500; }
 .serial-check { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 11.5px; color: var(--text-mid); cursor: pointer; }
 .serial-check input { accent-color: var(--accent); }
 .serial-hint { margin: 8px 0 0; font-size: 11px; line-height: 1.55; color: var(--text-low); }
+.serial-hint.ok { color: var(--ok); }
 .serial-state { margin-left: 8px; font-family: var(--font-data); font-size: 11px; color: var(--text-low); }
 .serial-state.ok { color: var(--ok); }
 .serial-progress { min-height: 16px; margin-top: 8px; font-family: var(--font-data); font-size: 11px; color: var(--accent); }
+.serial-quick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-panel-2);
+  flex: none;
+}
+.serial-quick-copy { min-width: 0; }
+.serial-quick-copy h3 { margin: 0; font-size: 12px; color: var(--text-hi); font-weight: 600; }
+.serial-quick-copy .serial-hint { margin: 2px 0 0; }
+.serial-quick-actions { display: flex; align-items: center; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.serial-hexbox { display: flex; flex-direction: column; gap: 7px; flex: none; }
+.serial-hexbox textarea {
+  min-height: 70px;
+  max-height: 130px;
+  resize: vertical;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-inset);
+  color: var(--text-hi);
+  font-family: var(--font-data);
+  font-size: 11px;
+  line-height: 1.5;
+  outline: none;
+}
+.serial-hexbox textarea:focus { border-color: var(--accent); }
+.serial-hex-actions { display: flex; gap: 6px; }
 .serial-log-head { display: flex; align-items: center; justify-content: space-between; flex: none; font-size: 11.5px; color: var(--text-low); }
 .serial-log {
   flex: 1;

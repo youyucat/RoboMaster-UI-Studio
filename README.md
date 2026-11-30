@@ -27,7 +27,7 @@
 - **F2 / Explorer 交互**：工程与帧支持 F2 / 双击改名；工程树仅保留工程与帧，图层由顶部模式切换
 - **战队署名 / 来源**：顶栏与组件库顶部显示当前工程来源，点击即可编辑战队、作者/来源与备注；署名写入 `.json` / `.rmui` 的 `meta`，并附在生成的 C 代码头注释与 README 中，不进入 0x0301 协议数据（`.bin` 是纯协议帧，不携带署名）
 - **串口闭环**：顶栏「串口」→ Web Serial。**To Referee** 自动清屏后按 50ms/包发当前 Frame；**From Robot** 校验长度/CRC8/CRC16，解码 0x0100/0101/0102/0103/0104/0110，镜像 add/update/remove/删除图层/清屏到画布；监视时自动收起面板为浮动条，画布可见。0x0301 没有 Frame 字段，一次监视一屏。串口面板内置**协议回环自检**：当前帧 + 固定 8 类型样例分别按整包和逐字节喂给同一解码器，核对 CRC、包数、图形数、几何/文本/数值。
-- **虚拟串口（无需接线）**：串口面板切换到「虚拟串口 (网络桥)」，运行 `node tools/vserial-bridge.js`，测试程序通过 TCP `127.0.0.1:8766`、com0com 虚拟 COM 对或 HTTP `/send` 把 0x0301 字节送进仿真器；也可以反向接收仿真器发出的帧。附带 `.bin` 回放脚本和 C 头文件 `vserial_tcp.h`。详见 [docs/VIRTUAL_SERIAL.md](docs/VIRTUAL_SERIAL.md)
+- **虚拟串口（无需接线）**：串口面板切换到「虚拟串口」，可下载一键启动 `.bat` 或运行 `node tools/vserial-bridge.js`，点一次「连接虚拟口」即自动连接并开始监视；测试程序通过 TCP `127.0.0.1:8766`、com0com 虚拟 COM 对或 HTTP `/send` 把 0x0301 字节送进仿真器，也可反向接收仿真器发出的帧。另有「快速测试」：一键回放当前帧、导入 `.bin`、粘贴 Hex，不需要串口/网桥。附带 `vserial-send.js` 与 C 头文件 `vserial_tcp.h`。详见 [docs/VIRTUAL_SERIAL.md](docs/VIRTUAL_SERIAL.md)
 - **工程组件库**：组件库右上「分享组件」选择分类后直接保存到**当前工程**（含「战队预设」分类），随工程 `.json` 保存，不需要 GitHub；「导入组件」支持 `.rmuic.json` 与 `rm_ui.c`。公共 `shared/index.json` 仍作为可选的社区分享
 - **一键导出**：
   - **下位机 C 代码 2.0**：混合（推荐，静态对象只发一次 + 数字/绑定对象按变化更新）、静态（手动 update/remove）、动态（全量 memcmp diff）三种模式；7/5/2/1 拆包、多 Frame、文本 30 字节安全、头文件 + 源文件 + README + 诊断，`gcc -Wall -Wextra` 可直接编译
