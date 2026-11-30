@@ -17,7 +17,8 @@
 | 状态时间线 | 完成 | 迷你条录制状态切换顺序/间隔，原速回放，导出 JSON |
 | SVG / 工程复制 / 模板 | 完成 | SVG 导出、工程复制、空白/步兵/哨兵模板 |
 | CI 回归 | 完成 | GitHub Actions 运行 31 项 Node 回归 |
-| PWA | 完成 | manifest + service worker，可安装/离线；Tauri 仍待打包 |
+| PWA | 完成 | manifest + service worker，可安装/离线 |
+| 浏览器 E2E | 完成 | Playwright 模板/C 生成/后端/manifest 冒烟，接入 CI |
 | C 生成物 2.1 | 完成 | redraw/tick/shown、3/4/6 拆包、clear_owned、seq 同步、payload/native 后端、定宽文本、typed setter、静态断言、源哈希/清单 |
 | PNG 导出 | 完成 | 1920×1080 透明底，按图层排序 |
 

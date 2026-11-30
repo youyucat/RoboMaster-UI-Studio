@@ -132,7 +132,8 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | 工程模板 | PASS：步兵基础 HUD 生成 26 图、准星/血量/功率/热量/弹量，默认信号并入 |
 | PWA 安装/缓存 | PASS：manifest + sw 注册成功，scope `/`，缓存 `rmui-v20261130dq`，controller=true |
 | C 后端导出 | PASS：raw/payload/native 三种 `rm_ui.h` 均带正确 `RM_UI_BACKEND`，gcc 编译通过 |
-| GitHub Actions | PASS：`test.yml` 在 push/PR 执行 `node tests/run.js` |
+| GitHub Actions | PASS：`test.yml` 在 push/PR 执行 Node 回归 + Playwright E2E |
+| Playwright E2E | PASS：模板 26 图、mixed/payload/native C 生成、manifest 存在 |
 | 1280×560 布局 | PASS，操作栏与弹窗无横向溢出 |
 | 控制台未捕获异常 | 0（测试路径） |
 
