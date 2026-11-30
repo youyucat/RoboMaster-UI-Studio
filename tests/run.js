@@ -223,6 +223,57 @@ test('presets: 摩擦轮开关灯带 0/1 信号与状态颜色映射', () => {
   assert.strictEqual(RMU.Dynamic.apply(dot, pr, 3).color, 'green');
 });
 
+test('cimport: 南航指针/宏/strcpy 格式', () => {
+  const c = `
+#define ZX 944
+#define JY 325
+typedef struct { int figure_tpye; int layer; int start_x, start_y, end_x, end_y, color, width, r; } ui_interface_line_t;
+typedef struct { int figure_tpye; int layer; int start_x, start_y, color, width, font_size; char string[30]; } ui_interface_string_t;
+static union { ui_interface_line_t data[1]; ui_interface_string_t option; } frame;
+ui_interface_line_t *line = (ui_interface_line_t *)&(frame.data[0]);
+ui_interface_string_t *txt = &frame.option;
+void _ui_init_frame(void) {
+  line->figure_tpye = 0; line->layer = 1; line->start_x = ZX - 1; line->start_y = JY;
+  line->end_x = ZX + 10; line->end_y = JY; line->color = 8; line->width = 2;
+  txt->figure_tpye = 7; txt->layer = 0; txt->start_x = 10; txt->start_y = 20;
+  txt->font_size = 18; txt->color = 8; txt->width = 2;
+  strcpy(txt->string, "HI");
+}`;
+  const p = RMU.importCProject(c, 'nuaa.c');
+  const figs = p.frames.default;
+  assert.strictEqual(figs.length, 2);
+  assert.strictEqual(figs[0].type, 'line');
+  assert.strictEqual(figs[0].x, 943);
+  assert.strictEqual(figs[0].y, 325);
+  assert.strictEqual(figs[0].x2, 954);
+  assert.strictEqual(figs[1].type, 'text');
+  assert.strictEqual(figs[1].text, 'HI');
+});
+
+test('cimport: 指定初始化与原始 0x0301 字节数组', () => {
+  const desig = `
+static const ui_interface_string_t t = {
+  .figure_name = {'T','0','1'}, .figure_tpye = 7, .layer = 0, .color = 8,
+  .font_size = 16, .start_x = 30, .start_y = 40, .string = "HELLO"
+};`;
+  const d = RMU.importCProject(desig, 'design.c');
+  assert.strictEqual(d.frames.default.length, 1);
+  assert.strictEqual(d.frames.default[0].name, 'T01');
+  assert.strictEqual(d.frames.default[0].text, 'HELLO');
+
+  const figs = [
+    { name: 'A01', type: 'line', x: 10, y: 20, x2: 200, y2: 20, width: 3, color: 'main', layer: 0 },
+    { name: 'A02', type: 'text', x: 100, y: 100, fontSize: 20, text: 'POWER:', width: 2, color: 'white', layer: 0 },
+    { name: 'A03', type: 'int', x: 300, y: 300, fontSize: 18, value: 35, width: 2, color: 'green', layer: 0 },
+  ];
+  const bytes = RMU.concatFrames(RMU.frameToSerialFrames(figs, 1, 0));
+  const arr = Array.from(bytes).map(b => '0x' + b.toString(16).padStart(2, '0')).join(', ');
+  const raw = RMU.importCProject(`static const unsigned char ui_frame[] = { ${arr} };`, 'raw.c');
+  assert.strictEqual(raw.frames.default.length, 3);
+  assert.strictEqual(raw.frames.default[1].text, 'POWER:');
+  assert.strictEqual(raw.frames.default[2].value, 35);
+});
+
 test('shared: 组件分类写入/读取与非法分类回退', () => {
   assert.ok(RMU.COMPONENT_CATEGORIES.includes('指示灯组'));
   assert.ok(RMU.COMPONENT_CATEGORIES.includes('战队预设'));

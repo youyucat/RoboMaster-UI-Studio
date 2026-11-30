@@ -960,27 +960,29 @@ $('#shareCopy')?.addEventListener('click', async () => {
 });
 $('#modalShare')?.addEventListener('click', e => { if (e.target.closest('[data-close]')) shareDraft = null; });
 $('#btnImportComponent')?.addEventListener('click', () => $('#componentFile').click());
-$('#componentFile')?.addEventListener('change', e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    try {
-      let comp;
-      if (/\.(c|h)$/i.test(file.name)) {
-        comp = RMU.importCComponent(reader.result, file.name);
-        toast(`已从 C 代码解析 ${comp.figs.length} 个图形，选择分类后保存`, 'info');
-      } else {
-        const obj = JSON.parse(reader.result);
-        comp = RMU.parseComponent(obj);
-      }
-      openShareModal(comp);
-    } catch (err) {
-      toast('导入组件失败: ' + (err && err.message || err), 'error');
-    }
-  };
-  reader.readAsText(file);
+$('#componentFile')?.addEventListener('change', async e => {
+  const files = [...(e.target.files || [])];
+  if (!files.length) return;
   e.target.value = '';
+  try {
+    const cFiles = files.filter(f => /\.(c|h)$/i.test(f.name));
+    let comp;
+    if (cFiles.length) {
+      if (cFiles.length !== files.length) throw new Error('C 代码导入请只选择 .c / .h 文件');
+      const ordered = [...cFiles.filter(f => /\.h$/i.test(f.name)), ...cFiles.filter(f => /\.c$/i.test(f.name))];
+      const texts = await Promise.all(ordered.map(readFileText));
+      comp = RMU.importCComponent(texts.join('\n'), files.length === 1 ? files[0].name : 'C 导入组件');
+      const warn = comp.warnings && comp.warnings.length ? `；${comp.warnings[0]}` : '';
+      toast(`已从 C 代码解析 ${comp.figs.length} 个图形${warn}`, warn ? 'error' : 'info');
+    } else {
+      if (files.length !== 1) throw new Error('组件 JSON 只能单个导入');
+      const obj = JSON.parse(await readFileText(files[0]));
+      comp = RMU.parseComponent(obj);
+    }
+    openShareModal(comp);
+  } catch (err) {
+    toast('导入组件失败: ' + (err && err.message || err), 'error');
+  }
 });
 
 $('#robotIdBtn')?.addEventListener('click', e => {
@@ -2073,47 +2075,59 @@ $('#btnExportJson').addEventListener('click', () => {
 });
 
 /* 打开 */
+function readFileText(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
+    reader.readAsText(file);
+  });
+}
 $('#btnOpen').addEventListener('click', () => $('#fileOpen').click());
-$('#fileOpen').addEventListener('change', e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    try {
-      let p;
-      if (/\.(c|h)$/i.test(file.name)) {
-        p = RMU.importCProject(reader.result, file.name);
-      } else {
-        const obj = JSON.parse(reader.result);
-        p = obj.version === 2 && !obj.frames ? RMU.importRmui(obj) : obj;
-        if (!p.frames) throw new Error('缺少 frames 字段');
-      }
-      const info = p._importInfo;
-      const base = file.name.replace(/\.(json|rmui|c|h)$/i, '');
-      const team = (p.meta && p.meta.teamName) || '';
-      const rec = Model.importProject(p, team || base || '导入工程');
-      View.fit();
-      setLeftMode('project');
-      renderProjects();
-      renderFigList();
-      renderMeta();
-      const credit = (info && info.teamName) || team;
-      const tail = credit ? ` · 来源 ${credit}` : '';
-      if (info && info.fromC) {
-        toast(`已从 C 代码导入为新工程「${rec.name}」：${info.frames} 帧 / ${info.total} 图${tail}`, 'info');
-      } else if (info && info.placeholders) {
-        toast(`已导入为新工程「${rec.name}」：${info.total} 个对象；${info.placeholders} 个缺少坐标，已按网格摆放${tail}`, 'info');
-      } else if (info && info.renamed) {
-        toast(`已导入为新工程「${rec.name}」：${info.total} 个对象，${info.renamed} 个协议名已生成唯一 3 字节${tail}`, 'info');
-      } else {
-        toast(`已导入为新工程「${rec.name}」${tail}`, 'info');
-      }
-    } catch (err) {
-      toast('载入失败: ' + err.message + '（支持 .json / .rmui / 本工具生成的 .c）', 'error');
-    }
-  };
-  reader.readAsText(file);
+$('#fileOpen').addEventListener('change', async e => {
+  const files = [...(e.target.files || [])];
+  if (!files.length) return;
   e.target.value = '';
+  try {
+    const cFiles = files.filter(f => /\.(c|h)$/i.test(f.name));
+    let p, base;
+    if (cFiles.length) {
+      if (cFiles.length !== files.length) throw new Error('C 代码导入请只选择 .c / .h 文件');
+      const ordered = [...cFiles.filter(f => /\.h$/i.test(f.name)), ...cFiles.filter(f => /\.c$/i.test(f.name))];
+      const texts = await Promise.all(ordered.map(readFileText));
+      p = RMU.importCProject(texts.join('\n'), ordered.map(f => f.name).join(', '));
+      base = files.length === 1 ? files[0].name.replace(/\.[^.]+$/, '') : 'C 导入工程';
+    } else {
+      if (files.length !== 1) throw new Error('JSON / .rmui 只能单个导入');
+      const text = await readFileText(files[0]);
+      const obj = JSON.parse(text);
+      p = obj.version === 2 && !obj.frames ? RMU.importRmui(obj) : obj;
+      if (!p.frames) throw new Error('缺少 frames 字段');
+      base = files[0].name.replace(/\.(json|rmui)$/i, '');
+    }
+    const info = p._importInfo;
+    const team = (p.meta && p.meta.teamName) || '';
+    const rec = Model.importProject(p, team || base || '导入工程');
+    View.fit();
+    setLeftMode('project');
+    renderProjects();
+    renderFigList();
+    renderMeta();
+    const credit = (info && info.teamName) || team;
+    const tail = credit ? ` · 来源 ${credit}` : '';
+    const warn = info && info.warnings && info.warnings.length ? `；${info.warnings[0]}` : '';
+    if (info && info.fromC) {
+      toast(`已从 C 代码导入为新工程「${rec.name}」：${info.frames} 帧 / ${info.total} 图${tail}${warn}`, 'info');
+    } else if (info && info.placeholders) {
+      toast(`已导入为新工程「${rec.name}」：${info.total} 个对象；${info.placeholders} 个缺少坐标，已按网格摆放${tail}`, 'info');
+    } else if (info && info.renamed) {
+      toast(`已导入为新工程「${rec.name}」：${info.total} 个对象，${info.renamed} 个协议名已生成唯一 3 字节${tail}`, 'info');
+    } else {
+      toast(`已导入为新工程「${rec.name}」${tail}`, 'info');
+    }
+  } catch (err) {
+    toast('载入失败: ' + err.message + '（支持 .json / .rmui / C 工程；C 可多选 .c 与 .h）', 'error');
+  }
 });
 
 /* ============ 右键菜单 ============ */
@@ -2679,7 +2693,7 @@ From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像�
 <p>波形：<b>sine</b> 正弦平滑往复(热量/功率)；<b>triangle</b> 三角线性升降(血量/电量)；<b>saw</b> 锯齿爬升后归零(充能/计时)；<b>square</b> 方波在最小/最大间硬切(开关)；<b>step</b> 步进按「步值」逐段切换(档位/状态机)。周期是一轮秒数，固定值用于模拟串口当前状态。</p>
 <p>工程树「C 代码」打开工程内编辑器：可改 <span class="mono-x">rm_ui.h / rm_ui.c / README / CMakeLists</span>，保存后导出优先使用工程内版本；「重新生成」按当前设计覆盖草稿。</p>
 <h3>C 代码反向导入 / 工程组件库</h3>
-<p>顶部「导入工程」支持本工具生成的 <span class="mono-x">rm_ui.c</span>，按帧恢复图形/文本/数值；组件库「导入组件」也支持 <span class="mono-x">.c</span>，解析后选择分类保存到当前工程。「分享组件」直接保存到当前工程组件库（含「战队预设」分类），随工程 .json 保存，不需要 GitHub；如要发给队友，再用「保存并下载」或「保存并复制」。</p>
+<p>C 工程导入可多选 <span class="mono-x">.c / .h</span>（头文件提供宏）。自动识别本工具 <span class="mono-x">rm_ui.c</span>、南航 RM_UI_Generator 指针+宏+strcpy 格式、指定初始化结构体和原始 0x0301 字节数组；导入后可立即播放仿真。组件库「导入组件」也支持 C 文件，解析后选择分类保存到当前工程。「分享组件」直接保存到当前工程组件库（含「战队预设」分类），随工程 .json 保存，不需要 GitHub；如要发给队友，再用「保存并下载」或「保存并复制」。</p>
 <p>C 代码默认「混合」模式：<span class="mono-x">init()</span> 发送全部对象；<span class="mono-x">update()</span> 只检查整数/浮点和已启用动态绑定的图形/文字，变化才发包。未绑定的静态标签和图形只发一次，例如 POWER: 常驻、35 动态刷新。注意前缀和数值要画成两个对象（文字 + 整数/浮点），协议不支持替换同一个字符串的局部内容。</p>
 <h3>快捷键</h3>
 <p><kbd>V</kbd> 选择 <kbd>L</kbd> 直线 <kbd>R</kbd> 矩形 <kbd>C</kbd> 圆 <kbd>E</kbd> 椭圆 <kbd>A</kbd> 弧 <kbd>T</kbd> 字符 <kbd>I</kbd> 整数 <kbd>F</kbd> 浮点 ·

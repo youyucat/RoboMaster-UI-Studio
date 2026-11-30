@@ -14,6 +14,7 @@ const COLORS = ['main', 'yellow', 'green', 'orange', 'purple', 'pink', 'cyan', '
 function cint(expr) {
   let s = String(expr == null ? '' : expr).trim();
   s = s.replace(/^\((?:u?int(?:8|16|32|64)_t|unsigned(?:\s+int)?|signed(?:\s+int)?|int|long|short|char)\)\s*/, '').trim();
+  if (s.length === 3 && s[0] === "'" && s[2] === "'") return s.charCodeAt(1);
   if (/^0x[0-9a-f]+$/i.test(s)) return parseInt(s, 16);
   const n = Number(s);
   return Number.isFinite(n) ? Math.trunc(n) : 0;
@@ -126,7 +127,361 @@ function parseInitBody(body, frameKey, textArrays) {
   return figs;
 }
 
-function parseProject(text, filename) {
+
+function stripCComments(s) {
+  return String(s || '').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+}
+
+function parseMacros(text) {
+  const macros = new Map();
+  const re = /^[ \t]*#define[ \t]+([A-Za-z_]\w*)(?!\()[\t ]+(.+)$/gm;
+  let m;
+  while ((m = re.exec(text))) {
+    const name = m[1];
+    if (/^(__|RM_UI_|UI_)/.test(name)) continue;
+    const val = stripCComments(m[2]).trim();
+    if (val) macros.set(name, val);
+  }
+  return macros;
+}
+
+function evalExpr(expr, macros, depth) {
+  depth = depth || 0;
+  if (depth > 10) return 0;
+  let s = stripCComments(expr).trim();
+  if (!s) return 0;
+  if (s.length === 3 && s[0] === "'" && s[2] === "'") return s.charCodeAt(1);
+  if (s.length === 4 && s[0] === "'" && s[1] === "\\" && s[3] === "'") {
+    return s[2] === 'n' ? 10 : s[2] === 't' ? 9 : s.charCodeAt(2);
+  }
+  s = s.replace(/\(\s*(?:u?int(?:8|16|32|64)_t|unsigned(?:\s+int)?|signed(?:\s+int)?|int|long|short|float|double)\s*\)/g, '');
+  s = s.replace(/\b([A-Za-z_]\w*)\b/g, name => {
+    if (!macros.has(name)) return '0';
+    return '(' + evalExpr(macros.get(name), macros, depth + 1) + ')';
+  });
+  s = s.replace(/\b0[xX][0-9a-fA-F]+\b/g, m => String(parseInt(m, 16)));
+  s = s.replace(/\b(\d+)[uUlL]+\b/g, '$1');
+  if (!/^[\d\s+\-*/().%]+$/.test(s)) return 0;
+  try {
+    const v = Function('"use strict";return (' + s + ')')();
+    return Number.isFinite(v) ? Math.trunc(v) : 0;
+  } catch (e) { return 0; }
+}
+
+function initFunctionBodies(text) {
+  const out = [];
+  const re = /void\s+([A-Za-z_]\w*)\s*\([^)]*\)\s*\{/g;
+  let m;
+  while ((m = re.exec(text))) {
+    if (!/init/i.test(m[1])) continue;
+    const open = text.indexOf('{', m.index);
+    const end = matchingBrace(text, open);
+    if (end < 0) continue;
+    out.push(text.slice(open + 1, end));
+  }
+  return out;
+}
+
+function decodeCString(s) {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && i + 1 < s.length) {
+      const e = s[++i];
+      if (e === 'n') out += '\n';
+      else if (e === 't') out += '\t';
+      else if (e === 'r') out += '\r';
+      else if (e === '0') out += '\0';
+      else out += e;
+    } else out += s[i];
+  }
+  return out.replace(/\0+$/, '');
+}
+
+function typeHint(name) {
+  const s = String(name || '').toLowerCase();
+  if (s.includes('line')) return 'line';
+  if (s.includes('rect')) return 'rect';
+  if (s.includes('round')) return 'round';
+  if (s.includes('ellipse')) return 'ellipse';
+  if (s.includes('arc')) return 'arc';
+  if (s.includes('string') || s.includes('text')) return 'text';
+  if (s.includes('number') || s.includes('float') || s.includes('int')) return 'number';
+  return '';
+}
+
+function genericFigure(rec, figs) {
+  const f = rec.fields || {};
+  const typeCode = f.type != null ? f.type : (f.figure_type != null ? f.figure_type : f.figure_tpye);
+  const hint = rec.hint || '';
+  const codeFromHint = { line: 0, rect: 1, round: 2, ellipse: 3, arc: 4, text: 7 }[hint];
+  const code = typeCode != null ? typeCode : codeFromHint;
+  if (code == null || !TYPES[code]) return null;
+  const type = TYPES[code];
+  let name = '';
+  if (rec.nameBytes) name = rec.nameBytes.map(n => String.fromCharCode(n)).join('').trim();
+  if (!/^[\x20-\x7e]{1,3}$/.test(name)) name = '';
+  if (!name) name = RMU.nextName(figs);
+  while (figs.some(x => x.name === name)) name = RMU.nextName(figs);
+  const fig = {
+    name,
+    label: String(rec.varName || '').replace(/^ui_/, ''),
+    type,
+    x: f.x != null ? f.x : (f.start_x || 0),
+    y: f.y != null ? f.y : (f.start_y || 0),
+    width: f.width || 2,
+    color: COLORS[f.color] || 'main',
+    layer: f.layer || 0,
+  };
+  if (type === 'line' || type === 'rect') {
+    fig.x2 = f.x2 != null ? f.x2 : (f.end_x || 0);
+    fig.y2 = f.y2 != null ? f.y2 : (f.end_y || 0);
+  } else if (type === 'round') {
+    fig.r = f.r || 0;
+  } else if (type === 'ellipse' || type === 'arc') {
+    fig.rx = f.rx || 0;
+    fig.ry = f.ry || 0;
+    if (type === 'arc') {
+      fig.a0 = f.a0 != null ? f.a0 : (f.start_angle || 0);
+      fig.a1 = f.a1 != null ? f.a1 : (f.end_angle || 0);
+    }
+  } else if (type === 'float' || type === 'int') {
+    fig.fontSize = f.fontSize != null ? f.fontSize : (f.font_size || 20);
+    const raw = f.number != null ? f.number : (f.value || 0);
+    const expr = rec.exprs && rec.exprs.number;
+    fig.value = type === 'float' ? (/\./.test(expr || '') && !/[A-Za-z_]/.test(expr || '') ? Number(expr) : raw / 1000) : raw;
+  } else if (type === 'text') {
+    fig.fontSize = f.fontSize != null ? f.fontSize : (f.font_size || 20);
+    fig.text = String(rec.text || f.text || '').slice(0, RMU.LIMITS.textMax);
+  }
+  return fig;
+}
+
+
+function rawFigureFromBytes(bytes, off, label, figs) {
+  let v = 0n;
+  for (let k = 14; k >= 3; k--) v = (v << 8n) | BigInt(bytes[off + k] & 0xff);
+  let shift = 0n;
+  const take = bits => {
+    const x = Number((v >> shift) & ((1n << BigInt(bits)) - 1n));
+    shift += BigInt(bits);
+    return x;
+  };
+  const operate = take(3), type = take(3), layer = take(4), color = take(4);
+  const a = take(9), b = take(9), width = take(10), x = take(11), y = take(11);
+  const c = take(10), d = take(11), e = take(11);
+  const rec = {
+    varName: label, frame: '', index: null, hint: '',
+    fields: { type, layer, color, width, x, y }, exprs: {}, text: '',
+    nameBytes: [bytes[off], bytes[off + 1], bytes[off + 2]],
+  };
+  if (type === 0 || type === 1) { rec.fields.x2 = d; rec.fields.y2 = e; }
+  else if (type === 2) rec.fields.r = c;
+  else if (type === 3 || type === 4) {
+    rec.fields.rx = d; rec.fields.ry = e;
+    if (type === 4) { rec.fields.a0 = a; rec.fields.a1 = b; }
+  } else if (type === 5 || type === 6) {
+    rec.fields.fontSize = a;
+    rec.fields.number = bitsSigned(c, d, e);
+  } else if (type === 7) rec.fields.fontSize = a;
+  return genericFigure(rec, figs);
+}
+
+function parseByteFrames(text) {
+  const figs = [];
+  const arrays = [...text.matchAll(/(?:static\s+)?(?:const\s+)?(?:u?int8_t|unsigned\s+char|char)\s+\w+\s*\[[^\]]*\]\s*=\s*\{([^}]*)\}/g)];
+  for (const arr of arrays) {
+    let bytes;
+    try { bytes = arr[1].split(',').map(x => cint(x) & 0xff); } catch (e) { continue; }
+    for (let i = 0; i + 15 < bytes.length; i++) {
+      if (bytes[i] !== 0xA5) continue;
+      const dataLen = bytes[i + 1] | (bytes[i + 2] << 8);
+      const total = 9 + dataLen;
+      if (total < 15 || i + total > bytes.length) continue;
+      const cmd = bytes[i + 5] | (bytes[i + 6] << 8);
+      if (cmd !== 0x0301) continue;
+      const content = bytes[i + 7] | (bytes[i + 8] << 8);
+      const off = i + 13;
+      const payloadLen = dataLen - 6;
+      if (content === 0x0110 && payloadLen >= 45) {
+        const head = bytes.slice(off, off + 15);
+        const fig = rawFigureFromBytes(head, 0, 'raw_text_' + figs.length, figs);
+        if (fig) {
+          let s = '';
+          for (let k = 0; k < 30; k++) {
+            const ch = bytes[off + 15 + k];
+            if (!ch) break;
+            s += String.fromCharCode(ch);
+          }
+          fig.type = 'text';
+          fig.text = s.slice(0, RMU.LIMITS.textMax);
+          figs.push(fig);
+        }
+      } else if (content >= 0x0101 && content <= 0x0104) {
+        const n = content === 0x0101 ? 1 : content === 0x0102 ? 2 : content === 0x0103 ? 5 : 7;
+        if (payloadLen < n * 15) continue;
+        for (let k = 0; k < n; k++) {
+          const fig = rawFigureFromBytes(bytes, off + k * 15, 'raw_fig_' + figs.length, figs);
+          if (fig) figs.push(fig);
+        }
+      }
+    }
+  }
+  return figs;
+}
+
+function parseGenericProject(text, filename) {
+  const src = stripCComments(text);
+  const macros = parseMacros(src);
+  const unresolved = new Set();
+  const byVar = new Map();
+  const byFrameIndex = new Map();
+  const byFrameOption = new Map();
+  const order = [];
+  const ptrRe = /([A-Za-z_]\w*)\s*\*\s*(?:const\s+)?([A-Za-z_]\w*)\s*=\s*(?:\(\s*[A-Za-z_]\w*\s*\*\s*\))?\s*&\s*(?:\(\s*)?([A-Za-z_]\w*)\s*\.\s*(?:data\s*\[\s*(\d+)\s*\]|option)\s*\)?\s*;/g;
+  let m;
+  while ((m = ptrRe.exec(src))) {
+    const hint = typeHint(m[1]);
+    const rec = {
+      varName: m[2], frame: m[3],
+      index: m[4] === undefined ? null : Number(m[4]),
+      hint, fields: {}, exprs: {}, text: '', nameBytes: [null, null, null],
+    };
+    if (byVar.has(rec.varName)) continue;
+    byVar.set(rec.varName, rec);
+    if (rec.index == null) byFrameOption.set(rec.frame, rec);
+    else byFrameIndex.set(rec.frame + ':' + rec.index, rec);
+    order.push(rec);
+  }
+  const body = initFunctionBodies(src).join('\n') || src;
+  const setField = (rec, key, expr) => {
+    if (!rec) return;
+    const textExpr = String(expr).trim();
+    for (const id of textExpr.matchAll(/\b([A-Za-z_]\w*)\b/g)) {
+      if (!macros.has(id[1])) unresolved.add(id[1]);
+    }
+    rec.exprs[key] = textExpr;
+    rec.fields[key] = evalExpr(expr, macros);
+  };
+  for (const a of body.matchAll(/([A-Za-z_]\w*)\s*->\s*(\w+)\s*=\s*([^;]+);/g)) {
+    setField(byVar.get(a[1]), a[2], a[3]);
+  }
+  for (const a of body.matchAll(/([A-Za-z_]\w*)\s*\.\s*option\s*\.\s*(\w+)\s*=\s*([^;]+);/g)) {
+    setField(byFrameOption.get(a[1]), a[2], a[3]);
+  }
+  for (const a of body.matchAll(/([A-Za-z_]\w*)\s*\.\s*data\s*\[\s*(\d+)\s*\]\s*\.\s*(\w+)\s*=\s*([^;]+);/g)) {
+    const key = a[1] + ':' + a[2];
+    let rec = byFrameIndex.get(key);
+    if (!rec) {
+      rec = { varName: a[1] + '_' + a[2], frame: a[1], index: Number(a[2]), hint: '', fields: {}, exprs: {}, text: '', nameBytes: [null, null, null] };
+      byFrameIndex.set(key, rec);
+      order.push(rec);
+    }
+    setField(rec, a[3], a[4]);
+  }
+  const dotFields = /(?<![\w.])([A-Za-z_]\w*)\s*\.\s*(figure_tpye|figure_type|type|operate_tpyel|operate|layer|color|start_x|start_y|end_x|end_y|r|rx|ry|start_angle|end_angle|font_size|width|number|str_length)\s*=\s*([^;]+);/g;
+  for (const a of body.matchAll(dotFields)) {
+    let rec = byVar.get(a[1]);
+    if (!rec) {
+      rec = { varName: a[1], frame: '', index: null, hint: '', fields: {}, exprs: {}, text: '', nameBytes: [null, null, null] };
+      byVar.set(a[1], rec);
+      order.push(rec);
+    }
+    setField(rec, a[2], a[3]);
+  }
+  for (const a of body.matchAll(/(?<![\w.])([A-Za-z_]\w*)\s*(?:->|\.)\s*figure_name\s*\[\s*(\d)\s*\]\s*=\s*([^;]+);/g)) {
+    let rec = byVar.get(a[1]);
+    if (!rec) {
+      rec = { varName: a[1], frame: '', index: null, hint: '', fields: {}, exprs: {}, text: '', nameBytes: [null, null, null] };
+      byVar.set(a[1], rec);
+      order.push(rec);
+    }
+    rec.nameBytes[Number(a[2])] = evalExpr(a[3], macros);
+  }
+  for (const a of body.matchAll(/([A-Za-z_]\w*)\s*(?:->|\.)\s*string\s*=\s*"([^"]*)"/g)) {
+    const rec = byVar.get(a[1]);
+    if (rec) rec.text = decodeCString(a[2]);
+  }
+  for (const a of body.matchAll(/strcpy\s*\(\s*([^,;]+?)\s*,\s*"([^"]*)"\s*\)\s*;/g)) {
+    const target = a[1].trim();
+    let rec = null;
+    const vm = target.match(/^([A-Za-z_]\w*)\s*(?:->|\.)\s*string$/);
+    if (vm) rec = byVar.get(vm[1]);
+    const om = target.match(/^([A-Za-z_]\w*)\s*\.\s*option\s*\.\s*string$/);
+    if (om) rec = byFrameOption.get(om[1]);
+    if (rec) rec.text = decodeCString(a[2]);
+  }
+  const addDesignated = (block, typeName, label) => {
+    if (!/\.\s*(?:figure_tpye|figure_type|start_x|figure_name|start_y)/.test(block)) return;
+    if (byVar.has(label)) return;
+    const rec = { varName: label, frame: '', index: null, hint: typeHint(typeName), fields: {}, exprs: {}, text: '', nameBytes: [null, null, null] };
+    const nm = block.match(/\.\s*figure_name\s*=\s*\{([^}]*)\}/);
+    if (nm) {
+      const parts = nm[1].split(',');
+      for (let i = 0; i < Math.min(3, parts.length); i++) rec.nameBytes[i] = evalExpr(parts[i], macros);
+    }
+    const st = block.match(/\.\s*string\s*=\s*"([^"]*)"/);
+    if (st) rec.text = decodeCString(st[1]);
+    for (const f of block.matchAll(/\.\s*(\w+)\s*=\s*([^,}]+)/g)) {
+      if (f[1] === 'figure_name' || f[1] === 'string') continue;
+      setField(rec, f[1], f[2]);
+    }
+    byVar.set(label, rec);
+    order.push(rec);
+  };
+  const singleRe = /([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*=\s*\{/g;
+  let sm;
+  while ((sm = singleRe.exec(src))) {
+    const open = src.indexOf('{', sm.index);
+    const end = matchingBrace(src, open);
+    if (end < 0) continue;
+    addDesignated(src.slice(open + 1, end), sm[1], sm[2]);
+  }
+  const arrayRe = /([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*\[[^\]]*\]\s*=\s*\{/g;
+  let am;
+  while ((am = arrayRe.exec(src))) {
+    const open = src.indexOf('{', am.index);
+    const end = matchingBrace(src, open);
+    if (end < 0) continue;
+    const body = src.slice(open + 1, end);
+    let i = 0;
+    for (let pos = 0; pos < body.length; pos++) {
+      if (body[pos] !== '{') continue;
+      const close = matchingBrace(body, pos);
+      if (close < 0) break;
+      addDesignated(body.slice(pos + 1, close), am[1], am[2] + '_' + (i++));
+      pos = close;
+    }
+  }
+  const figs = [];
+  for (const rec of order) {
+    const f = genericFigure(rec, figs);
+    if (f) figs.push(f);
+  }
+  if (!figs.length) {
+    const raw = parseByteFrames(src);
+    if (raw.length) figs.push(...raw);
+  }
+  if (!figs.length) throw new Error('未能从 C 代码中识别图形（支持本工具 rm_ui.c 与南航 RM_UI_Generator 的指针/初始化格式）');
+  const p = RMU.emptyProject();
+  p.frames = { default: figs };
+  p.cur = 'default';
+  p.components = [];
+  p.robotSeason = 2027;
+  Object.defineProperty(p, '_importInfo', {
+    value: {
+      total: figs.length,
+      frames: 1,
+      fromC: true,
+      sourceName: String(filename || ''),
+      generic: true,
+      warnings: unresolved.size ? [`未解析宏: ${[...unresolved].slice(0, 10).join(', ')}（请同时选择对应 .h 头文件）`] : [],
+    },
+    enumerable: false,
+  });
+  return p;
+}
+
+function parseGeneratedProject(text, filename) {
   text = String(text || '');
   const textArrays = parseTextArrays(text);
   const project = RMU.emptyProject();
@@ -175,6 +530,15 @@ function parseProject(text, filename) {
   return project;
 }
 
+function parseProject(text, filename) {
+  let generated = null;
+  try {
+    generated = parseGeneratedProject(text, filename);
+    if (Object.keys(generated.frames).some(k => generated.frames[k].length)) return generated;
+  } catch (e) { /* 不是本工具 rm_ui.c 格式，继续尝试通用 C 解析 */ }
+  return parseGenericProject(text, filename);
+}
+
 function parseComponent(text, filename) {
   const project = parseProject(text, filename);
   const keys = Object.keys(project.frames);
@@ -189,6 +553,7 @@ function parseComponent(text, filename) {
     source: (project.meta && project.meta.source) || '从 C 代码导入',
     desc: '从 rm_ui.c 恢复的组件',
     figs,
+    warnings: (project._importInfo && project._importInfo.warnings) || [],
   };
 }
 
