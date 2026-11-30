@@ -381,6 +381,20 @@ function renderProjects() {
         openCProjectEditor();
       },
     }));
+    if (project && project.cLogic && project.cLogic.fields && project.cLogic.fields.length) {
+      box.appendChild(makeTreeRow(1, {
+        kind: 'folder',
+        icon: TREE_ICONS.comp,
+        label: 'C 状态',
+        badge: project.cLogic.fields.length + '项',
+        title: '选择导入 C 代码里的实际模式（自瞄/摩擦轮/拨弹盘/档位）',
+        onClick: () => {
+          if (rec.id !== activeId && !Model.openProject(rec.id)) return;
+          openProjects.add(rec.id);
+          openCLogicModal();
+        },
+      }));
+    }
     box.appendChild(makeTreeRow(1, {
       kind: 'folder',
       icon: TREE_ICONS.comp,
@@ -850,6 +864,79 @@ $('#logicPlay')?.addEventListener('click', () => {
   toast(`已保存 ${n} 个信号，开始动态仿真`, 'info');
   Runner.playDynamic();
 });
+
+/* ---- C 状态模拟: 选择导入 C 里的 app.* 模式 ---- */
+function cLogicSignalId(field) {
+  return 'cimp_' + String(field.key || '').replace(/[^A-Za-z0-9_]/g, '_');
+}
+function cLogicOptionLabel(o) {
+  if (o.text) return o.text;
+  const c = RMU.COLORS.find(x => x.key === o.color);
+  return c ? c.label : '状态';
+}
+function renderCLogicBody() {
+  const box = $('#cLogicBody');
+  if (!box) return;
+  box.innerHTML = '';
+  const fields = (Model.s.project.cLogic && Model.s.project.cLogic.fields) || [];
+  $('#cLogicCount').textContent = `${fields.length} 项`;
+  for (const field of fields) {
+    const row = el('label', 'field');
+    row.appendChild(el('span', null, field.label));
+    const sel = document.createElement('select');
+    sel.className = 'select';
+    sel.style.flex = '1';
+    const auto = document.createElement('option');
+    auto.value = 'auto'; auto.textContent = '自动（播放轮播）';
+    sel.appendChild(auto);
+    field.options.forEach((o, i) => {
+      const op = document.createElement('option');
+      op.value = String(i);
+      op.textContent = cLogicOptionLabel(o);
+      sel.appendChild(op);
+    });
+    const sig = cLogicSignalId(field);
+    const ov = (Model.s.project.dynamic.overrides || {})[sig];
+    sel.value = typeof ov === 'number' && ov >= 0 && ov < field.options.length ? String(ov) : 'auto';
+    sel.addEventListener('change', () => {
+      Model.pushHistory();
+      const dyn = RMU.Dynamic.ensure(Model.s.project);
+      const ovs = Object.assign({}, dyn.overrides || {});
+      if (sel.value === 'auto') delete ovs[sig];
+      else ovs[sig] = Number(sel.value);
+      dyn.overrides = ovs;
+      const fig = Model.curFigs().find(f => f.name === field.target);
+      if (fig && sel.value !== 'auto') {
+        const o = field.options[Number(sel.value)];
+        if (fig.type === 'text' && o.text) fig.text = o.text;
+        if (o.color) fig.color = o.color;
+      }
+      Model.scheduleSave();
+      Model.emit({ meta: true, changed: true });
+      toast(sel.value === 'auto' ? `「${field.label}」恢复自动` : `「${field.label}」→ ${sel.selectedOptions[0].textContent}`, 'info');
+    });
+    row.appendChild(sel);
+    box.appendChild(row);
+  }
+}
+function openCLogicModal() {
+  const fields = (Model.s.project.cLogic && Model.s.project.cLogic.fields) || [];
+  if (!fields.length) { toast('当前工程没有可用的 C 状态映射', 'info'); return; }
+  renderCLogicBody();
+  openModal('#modalCLogic');
+}
+$('#cLogicAutoAll')?.addEventListener('click', () => {
+  Model.pushHistory();
+  RMU.Dynamic.ensure(Model.s.project);
+  const ovs = Object.assign({}, Model.s.project.dynamic.overrides || {});
+  for (const f of (Model.s.project.cLogic.fields || [])) delete ovs[cLogicSignalId(f)];
+  Model.s.project.dynamic.overrides = ovs;
+  Model.scheduleSave();
+  Model.emit({ meta: true, changed: true });
+  renderCLogicBody();
+  toast('全部 C 状态已恢复自动轮播', 'info');
+});
+
 
 /* ============ 组件分享 / 导入 ============ */
 let shareDraft = null;
@@ -2702,7 +2789,7 @@ From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像�
 <p>波形：<b>sine</b> 正弦平滑往复(热量/功率)；<b>triangle</b> 三角线性升降(血量/电量)；<b>saw</b> 锯齿爬升后归零(充能/计时)；<b>square</b> 方波在最小/最大间硬切(开关)；<b>step</b> 步进按「步值」逐段切换(档位/状态机)。周期是一轮秒数，固定值用于模拟串口当前状态。</p>
 <p>工程树「C 代码」打开工程内编辑器：可改 <span class="mono-x">rm_ui.h / rm_ui.c / README / CMakeLists</span>，保存后导出优先使用工程内版本；「重新生成」按当前设计覆盖草稿。</p>
 <h3>C 代码反向导入 / 工程组件库</h3>
-<p>C 工程导入可多选 <span class="mono-x">.c / .h</span>（头文件提供宏）。自动识别本工具 <span class="mono-x">rm_ui.c</span>、南航 RM_UI_Generator 指针+宏+strcpy 格式、<span class="mono-x">referee_ui_*_draw(...)</span> 调用风格、指定初始化结构体和原始 0x0301 字节数组；导入后会从同一对象的 Change 调用生成 step 动态绑定，播放时轮播状态文本/颜色；可在「动态逻辑」里固定到某个状态。组件库「导入组件」也支持 C 文件，解析后选择分类保存到当前工程。「分享组件」直接保存到当前工程组件库（含「战队预设」分类），随工程 .json 保存，不需要 GitHub；如要发给队友，再用「保存并下载」或「保存并复制」。</p>
+<p>C 工程导入可多选 <span class="mono-x">.c / .h</span>（头文件提供宏）。自动识别本工具 <span class="mono-x">rm_ui.c</span>、南航 RM_UI_Generator 指针+宏+strcpy 格式、<span class="mono-x">referee_ui_*_draw(...)</span> 调用风格、指定初始化结构体和原始 0x0301 字节数组；导入后工程树会出现「C 状态」，从 C 的 app.spin_mode / friction_on / loader_on / load_mode / fire_tier / auto_aim 等字段选择真实模式，画布按 C 映射立即切换；也可在「动态逻辑」里看到对应信号。组件库「导入组件」也支持 C 文件，解析后选择分类保存到当前工程。「分享组件」直接保存到当前工程组件库（含「战队预设」分类），随工程 .json 保存，不需要 GitHub；如要发给队友，再用「保存并下载」或「保存并复制」。</p>
 <p>C 代码默认「混合」模式：<span class="mono-x">init()</span> 发送全部对象；<span class="mono-x">update()</span> 只检查整数/浮点和已启用动态绑定的图形/文字，变化才发包。未绑定的静态标签和图形只发一次，例如 POWER: 常驻、35 动态刷新。注意前缀和数值要画成两个对象（文字 + 整数/浮点），协议不支持替换同一个字符串的局部内容。</p>
 <h3>快捷键</h3>
 <p><kbd>V</kbd> 选择 <kbd>L</kbd> 直线 <kbd>R</kbd> 矩形 <kbd>C</kbd> 圆 <kbd>E</kbd> 椭圆 <kbd>A</kbd> 弧 <kbd>T</kbd> 字符 <kbd>I</kbd> 整数 <kbd>F</kbd> 浮点 ·

@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130cg">
+<link rel="stylesheet" href="css/style.css?v=20261130ck">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -412,6 +412,23 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   </div>
 </div>
 
+<!-- C 状态模拟 -->
+<div class="modal-backdrop" id="modalCLogic" hidden>
+  <div class="modal modal-credit" role="dialog" aria-modal="true" aria-label="C 状态模拟">
+    <header class="modal-head">
+      <h2>C 状态模拟 <span class="serial-state" id="cLogicCount">0 项</span></h2>
+      <div class="modal-head-actions">
+        <button class="btn btn-sm" id="cLogicAutoAll">全部自动</button>
+        <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="modal-body">
+      <p class="serial-hint">这些是导入 C 代码时从 <span class="mono-x">app.*</span> 条件/三元表达式提取的真实模式。选择模式后画布立即切换；「自动」让播放按字段选项轮播。</p>
+      <div id="cLogicBody"></div>
+    </div>
+  </div>
+</div>
+
 <!-- 项目动态逻辑 -->
 <div class="modal-backdrop" id="modalLogic" hidden>
   <div class="modal modal-logic" role="dialog" aria-modal="true" aria-label="项目动态逻辑">
@@ -462,16 +479,17 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130cg"></script>
-<script src="js/dynamic.js?v=20261130cg"></script>
-<script src="js/codegen.js?v=20261130cg"></script>
-<script src="js/projects.js?v=20261130cg"></script>
-<script src="js/model.js?v=20261130cg"></script>
-<script src="js/view.js?v=20261130cg"></script>
-<script src="js/presets.js?v=20261130cg"></script>
-<script src="js/shared.js?v=20261130cg"></script>
-<script src="js/cimport.js?v=20261130cg"></script>
-<script src="js/main.js?v=20261130cg"></script>
-<script src="js/serial.js?v=20261130cg"></script>
+<script src="js/protocol.js?v=20261130ck"></script>
+<script src="js/dynamic.js?v=20261130ck"></script>
+<script src="js/codegen.js?v=20261130ck"></script>
+<script src="js/projects.js?v=20261130ck"></script>
+<script src="js/model.js?v=20261130ck"></script>
+<script src="js/view.js?v=20261130ck"></script>
+<script src="js/presets.js?v=20261130ck"></script>
+<script src="js/shared.js?v=20261130ck"></script>
+<script src="js/clogic.js?v=20261130ck"></script>
+<script src="js/cimport.js?v=20261130ck"></script>
+<script src="js/main.js?v=20261130ck"></script>
+<script src="js/serial.js?v=20261130ck"></script>
 </body>
 </html>

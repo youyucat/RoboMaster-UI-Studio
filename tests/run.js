@@ -10,6 +10,7 @@ require('../js/protocol.js');
 require('../js/dynamic.js');
 require('../js/presets.js');
 require('../js/shared.js');
+require('../js/clogic.js');
 require('../js/cimport.js');
 require('../js/codegen.js');
 require('../js/serial.js');
@@ -300,6 +301,36 @@ void referee_ui_refresh(void) {
   const a = RMU.Dynamic.apply(figs[1], p, 0).text;
   const b = RMU.Dynamic.apply(figs[1], p, 2).text;
   assert.notStrictEqual(a, b);
+});
+
+test('clogic: referee_ui_redraw_item 字段状态映射', () => {
+  const c = `
+void referee_ui_redraw_item(uint8_t idx) {
+  switch (idx) {
+  case 9: {
+    const char *t = (app.spin_mode == REFEREE_SPIN_VARY) ? "VARY [Q/C]"
+                  : (app.spin_mode == REFEREE_SPIN_CONST) ? "CONST [Q/C]" : "OFF [Q]";
+    const uint32_t color = (app.spin_mode == REFEREE_SPIN_OFF) ? UI_Color_White : UI_Color_Green;
+    referee_ui_status_text(ui_text, t);
+    referee_ui_char_draw(&obj, "sd0", 1, 8, color, 15, 2, 240, 750, "%s", ui_text);
+    break;
+  }
+  }
+}`;
+  const macros = new Map([['UI_Color_White', '8'], ['UI_Color_Green', '2']]);
+  const logic = RMU.parseCLogic(c, macros);
+  assert.strictEqual(logic.fields.length, 1);
+  const f = logic.fields[0];
+  assert.strictEqual(f.key, 'spin_mode');
+  assert.strictEqual(f.target, 'sd0');
+  assert.deepStrictEqual(f.options.map(o => [o.text, o.color]), [
+    ['VARY [Q/C]', 'green'], ['CONST [Q/C]', 'green'], ['OFF [Q]', 'white'],
+  ]);
+  const p = RMU.emptyProject();
+  p.frames.default = [{ name: 'sd0', type: 'text', x: 0, y: 0, fontSize: 15, text: 'OFF [Q]', width: 1, color: 'white', layer: 8 }];
+  RMU.applyCLogic(p, logic);
+  assert.strictEqual(p.dynamic.signals.find(s => s.id === 'cimp_spin_mode').steps.length, 3);
+  assert.strictEqual(p.frames.default[0].dyn.signal, 'cimp_spin_mode');
 });
 
 test('shared: 组件分类写入/读取与非法分类回退', () => {
