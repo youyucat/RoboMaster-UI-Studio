@@ -1,0 +1,14 @@
+{
+  "name": "RoboMaster UI-Studio",
+  "short_name": "RM UI-Studio",
+  "description": "RoboMaster 裁判系统 UI 设计、C 代码生成与动态仿真器",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0A101B",
+  "theme_color": "#0A101B",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

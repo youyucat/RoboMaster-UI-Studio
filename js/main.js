@@ -3158,4 +3158,10 @@ if (!Model.curFigs().length && !localStorage.getItem('rmjitui.welcomed')) {
   localStorage.setItem('rmjitui.welcomed', '1');
   toast('欢迎 — 按 F1 查看协议速查, 从左侧预设库插入准星试试', 'info');
 }
+/* PWA: 安装/离线由 service worker 提供; file:// 下不注册 */
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  });
+}
 })();
