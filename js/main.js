@@ -490,6 +490,19 @@ function newProjectUI() {
 }
 $('#btnNewProject')?.addEventListener('click', newProjectUI);
 $('#btnNewProjectTree')?.addEventListener('click', newProjectUI);
+$('#btnCopyProject')?.addEventListener('click', () => {
+  const id = ProjectStore.activeId();
+  if (!id) return;
+  if (Model.duplicateProject(id)) {
+    renderProjects();
+    renderFigList();
+    renderMeta();
+    View.fit();
+    toast('已复制当前工程', 'info');
+  } else {
+    toast('复制工程失败', 'error');
+  }
+});
 $('#btnAddFrame')?.addEventListener('click', () => {
   Model.addFrame();
   setLeftMode('project');
@@ -2362,6 +2375,67 @@ $('#btnExportPng').addEventListener('click', () => {
     toast(`已导出 PNG：${figs.length} 图 · 1920×1080`, 'info');
   }, 'image/png');
 });
+function svgEsc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+function exportSvg() {
+  hideExportMenu();
+  const H = RMU.LIMITS.screenH;
+  const figs = Model.curFigs().slice().sort((a, b) => (Number(a.layer) || 0) - (Number(b.layer) || 0));
+  const parts = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${RMU.LIMITS.screenW} ${H}" width="${RMU.LIMITS.screenW}" height="${H}">`];
+  for (const f of figs) {
+    const color = View.colorOf(f);
+    const width = Math.max(1, Number(f.width) || 1);
+    const common = `fill="none" stroke="${svgEsc(color)}" stroke-width="${width}"`;
+    if (f.type === 'line') {
+      parts.push(`<line x1="${f.x}" y1="${H - f.y}" x2="${f.x2}" y2="${H - f.y2}" ${common}/>`);
+    } else if (f.type === 'rect') {
+      const x = Math.min(f.x, f.x2), y = H - Math.max(f.y, f.y2);
+      parts.push(`<rect x="${x}" y="${y}" width="${Math.abs(f.x2 - f.x)}" height="${Math.abs(f.y2 - f.y)}" ${common}/>`);
+    } else if (f.type === 'round') {
+      parts.push(`<circle cx="${f.x}" cy="${H - f.y}" r="${f.r}" ${common}/>`);
+    } else if (f.type === 'ellipse') {
+      parts.push(`<ellipse cx="${f.x}" cy="${H - f.y}" rx="${f.rx}" ry="${f.ry}" ${common}/>`);
+    } else if (f.type === 'arc') {
+      const cx = f.x, cy = H - f.y;
+      let a0 = Number(f.a0) || 0, a1 = Number(f.a1) || 0;
+      if (a1 < a0) a1 += 360;
+      const pts = [];
+      const steps = Math.max(8, Math.ceil((a1 - a0) / 4));
+      for (let i = 0; i <= steps; i++) {
+        const deg = a0 + (a1 - a0) * i / steps;
+        const rad = (deg - 90) * Math.PI / 180;
+        pts.push(`${Math.round((cx + f.rx * Math.cos(rad)) * 100) / 100},${Math.round((cy + f.ry * Math.sin(rad)) * 100) / 100}`);
+      }
+      parts.push(`<polyline points="${pts.join(' ')}" ${common}/>`);
+    } else if (f.type === 'text' || f.type === 'int' || f.type === 'float') {
+      const label = View.textOf(f);
+      const size = Number(f.fontSize) || 20;
+      const fill = `fill="${svgEsc(color)}" stroke="none" font-family="IBM Plex Sans, Segoe UI, Microsoft YaHei, sans-serif" font-size="${size}"`;
+      if (f.cell && /^[\x20-\x7e]*$/.test(label)) {
+        for (let i = 0; i < label.length; i++) {
+          if (label[i] === ' ') continue;
+          parts.push(`<text x="${f.x + i * size}" y="${H - f.y}" ${fill} xml:space="preserve">${svgEsc(label[i])}</text>`);
+        }
+      } else {
+        parts.push(`<text x="${f.x}" y="${H - f.y}" ${fill} xml:space="preserve">${svgEsc(label)}</text>`);
+      }
+    }
+  }
+  parts.push('</svg>');
+  const svg = parts.join('\n');
+  const name = `rm_ui_${String(Model.cur() || 'frame').replace(/[\/:*?"<>|]+/g, '_')}_${Date.now()}.svg`;
+  const blob = new Blob([svg], { type: 'image/svg+xml' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`已导出 SVG：${figs.length} 图 · 矢量`, 'info');
+}
+$('#btnExportSvg').addEventListener('click', exportSvg);
 $('#btnExportRmui').addEventListener('click', () => {
   hideExportMenu();
   showCode('南航 RM-UI-Designer 格式 — project.rmui', JSON.stringify(RMU.exportRmui(Model.s.project), null, 2), 'project.rmui');

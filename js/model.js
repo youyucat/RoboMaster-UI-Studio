@@ -227,6 +227,19 @@ const Model = {
     this.emit({ project: true });
     return true;
   },
+  duplicateProject(id) {
+    const rec = PS().get(id);
+    if (!rec) return false;
+    const copy = clone(rec.project);
+    copy.meta = Object.assign({}, copy.meta || {}, {
+      note: ((copy.meta && copy.meta.note) || '') + (copy.meta && copy.meta.note ? ' · ' : '') + '复制自 ' + rec.name,
+    });
+    const name = (rec.name || '工程').slice(0, 34) + ' 副本';
+    const newRec = PS().add(copy, name);
+    if (!newRec) return false;
+    this._activateRecord(newRec);
+    return true;
+  },
   renameProject(id, name) {
     const ok = PS().rename(id, name);
     if (ok) this.emit({ project: true });

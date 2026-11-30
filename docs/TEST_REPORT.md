@@ -127,6 +127,8 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | 组件导出/导入/共享索引 fixture | PASS（fixture 已清理） |
 | 工程树 C 代码 / 动态逻辑节点 | PASS |
 | PNG 导出 | PASS：1920×1080、透明底、20 图、约 66KB |
+| SVG 导出 | PASS：20 图生成 6 条 line、79 个 text 节点，约 13.7KB，可缩放 |
+| 工程复制 | PASS：一键生成「current 副本」，帧/场景/代码随工程复制 |
 | 1280×560 布局 | PASS，操作栏与弹窗无横向溢出 |
 | 控制台未捕获异常 | 0（测试路径） |
 
