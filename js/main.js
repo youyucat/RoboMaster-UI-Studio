@@ -2303,20 +2303,21 @@ $('#cProjectArea')?.addEventListener('keydown', e => {
   }
 });
 
-function exportGeneratedC(mode) {
+function backendLabel(backend) { return backend === 'payload' ? 'payload-only' : backend === 'native' ? 'native' : 'raw'; }
+function exportGeneratedC(mode, backend) {
   hideExportMenu();
-  const custom = Model.s.project.codeFiles && Model.s.project.codeFiles[mode];
+  const custom = !backend || backend === 'raw' ? (Model.s.project.codeFiles && Model.s.project.codeFiles[mode]) : null;
   if (custom) {
     showCodeFiles(`工程内 C 代码 · ${codeModeLabel(mode)} — 直接导出`, JSON.parse(JSON.stringify(custom)), 'rm_ui.c');
     toast('使用工程内保存的自定义 C 代码；设计变更后请重新生成', 'info');
     return;
   }
-  const r = RMU.generateC(Model.s.project, { mode });
+  const r = RMU.generateC(Model.s.project, { mode, backend: backend || 'raw' });
   const errors = r.diagnostics.filter(d => d.level === 'error');
   const warns = r.diagnostics.length - errors.length;
   const files = Object.assign({}, r.files);
   if (r.diagnostics.length) files['诊断.txt'] = diagnosticsText(r.diagnostics);
-  const label = codeModeLabel(mode);
+  const label = codeModeLabel(mode) + ' · ' + backendLabel(backend);
   showCodeFiles(
     `下位机 C 代码 · ${label} — ${errors.length ? errors.length + ' 个错误' : '生成成功'}`,
     files,
@@ -2344,6 +2345,8 @@ $('#btnDownloadCode').addEventListener('click', () => {
 $('#btnExportCMixed').addEventListener('click', () => exportGeneratedC('mixed'));
 $('#btnExportCStatic').addEventListener('click', () => exportGeneratedC('static'));
 $('#btnExportCDynamic').addEventListener('click', () => exportGeneratedC('dynamic'));
+$('#btnExportCPayload').addEventListener('click', () => exportGeneratedC('mixed', 'payload'));
+$('#btnExportCNative').addEventListener('click', () => exportGeneratedC('mixed', 'native'));
 $('#btnExportBin').addEventListener('click', () => {
   hideExportMenu();
   const bin = RMU.exportBin(Model.s.project);

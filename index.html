@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130dn">
+<link rel="stylesheet" href="css/style.css?v=20261130do">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -77,6 +77,8 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
       <button class="menu-item" id="btnExportCMixed" role="menuitem">下位机 C 代码 · 混合（推荐）</button>
       <button class="menu-item" id="btnExportCStatic" role="menuitem">下位机 C 代码 · 静态 (.h/.c)</button>
       <button class="menu-item" id="btnExportCDynamic" role="menuitem">下位机 C 代码 · 动态 (.h/.c)</button>
+      <button class="menu-item" id="btnExportCPayload" role="menuitem">下位机 C 代码 · payload-only（宿主打包）</button>
+      <button class="menu-item" id="btnExportCNative" role="menuitem">下位机 C 代码 · native（宿主绘制）</button>
       <button class="menu-item" id="btnExportBin" role="menuitem">串口帧二进制 (.bin)</button>
       <button class="menu-item" id="btnExportPng" role="menuitem">画布 PNG（1920×1080 透明底）</button>
       <button class="menu-item" id="btnExportSvg" role="menuitem">画布 SVG（矢量）</button>
@@ -555,19 +557,19 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130dn"></script>
-<script src="js/dynamic.js?v=20261130dn"></script>
-<script src="js/codegen.js?v=20261130dn"></script>
-<script src="js/projects.js?v=20261130dn"></script>
-<script src="js/model.js?v=20261130dn"></script>
-<script src="js/view.js?v=20261130dn"></script>
-<script src="js/presets.js?v=20261130dn"></script>
-<script src="js/shared.js?v=20261130dn"></script>
-<script src="js/clogic.js?v=20261130dn"></script>
-<script src="js/cimport.js?v=20261130dn"></script>
-<script src="js/main.js?v=20261130dn"></script>
-<script src="js/serial.js?v=20261130dn"></script>
-<script src="js/elf.js?v=20261130dn"></script>
-<script src="js/elfdwarf.js?v=20261130dn"></script>
+<script src="js/protocol.js?v=20261130do"></script>
+<script src="js/dynamic.js?v=20261130do"></script>
+<script src="js/codegen.js?v=20261130do"></script>
+<script src="js/projects.js?v=20261130do"></script>
+<script src="js/model.js?v=20261130do"></script>
+<script src="js/view.js?v=20261130do"></script>
+<script src="js/presets.js?v=20261130do"></script>
+<script src="js/shared.js?v=20261130do"></script>
+<script src="js/clogic.js?v=20261130do"></script>
+<script src="js/cimport.js?v=20261130do"></script>
+<script src="js/main.js?v=20261130do"></script>
+<script src="js/serial.js?v=20261130do"></script>
+<script src="js/elf.js?v=20261130do"></script>
+<script src="js/elfdwarf.js?v=20261130do"></script>
 </body>
 </html>

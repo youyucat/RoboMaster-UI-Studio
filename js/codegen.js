@@ -443,7 +443,7 @@ function frameLayers(frame) {
   return [...new Set(frame.objs.map(o => o.f.layer))].sort((a, b) => a - b).join(', ');
 }
 
-function emitHeader(project, frames, mode, diagnostics) {
+function emitHeader(project, frames, mode, diagnostics, backend) {
   const out = [];
   out.push('/* ============================================================');
   out.push(' * rm_ui.h —— 由 RM-JIT-UI 生成');
@@ -511,7 +511,7 @@ function emitHeader(project, frames, mode, diagnostics) {
   out.push('');
   out.push('/* 后端: 0=raw 完整帧/CRC(默认), 1=payload-only 交给宿主打包, 2=native 宿主绘制 */');
   out.push('#ifndef RM_UI_BACKEND');
-  out.push('#define RM_UI_BACKEND 0');
+  out.push(`#define RM_UI_BACKEND ${backend || 0}`);
   out.push('#endif');
   out.push('#define RM_UI_BACKEND_RAW 0');
   out.push('#define RM_UI_BACKEND_PAYLOAD 1');
@@ -791,7 +791,7 @@ function emitSource(project, frames, mode) {
   return out.join('\n');
 }
 
-function emitPortHeader(project) {
+function emitPortHeader(project, backend) {
   const out = [];
   out.push('/* ============================================================');
   out.push(' * rm_ui_port.h —— 把生成物接到你的串口/帧层');
@@ -800,8 +800,10 @@ function emitPortHeader(project) {
   out.push('#ifndef RM_UI_PORT_H');
   out.push('#define RM_UI_PORT_H');
   out.push('');
-  out.push('/* 0=raw 完整帧(默认), 1=payload-only, 2=native 绘制 */');
-  out.push('#define RM_UI_BACKEND 0');
+  out.push('/* 0=raw 完整帧(默认), 1=payload-only, 2=native 绘制; 由 rm_ui.h 选择 */');
+  out.push('#ifndef RM_UI_BACKEND');
+  out.push(`#define RM_UI_BACKEND ${backend || 0}`);
+  out.push('#endif');
   out.push('');
   out.push('#if RM_UI_BACKEND == 0');
   out.push('/* 同步发送: 返回前必须完成写串口; 异步发送: 在函数内拷贝 buf */');
@@ -926,6 +928,7 @@ function emitReadme(project, frames, mode, diagnostics) {
 function generate(project, opts) {
   opts = opts || {};
   const mode = opts.mode === 'dynamic' ? 'dynamic' : opts.mode === 'static' ? 'static' : 'mixed';
+  const backend = opts.backend === 'payload' ? 1 : opts.backend === 'native' ? 2 : (Number(opts.backend) === 1 || Number(opts.backend) === 2 ? Number(opts.backend) : 0);
   if (!RMU.CRC8_TAB || !RMU.CRC16_TAB) {
     return {
       ok: false,
@@ -950,9 +953,9 @@ function generate(project, opts) {
     '',
   );
   const files = {
-    'rm_ui.h': emitHeader(project, frames, mode, diagnostics),
+    'rm_ui.h': emitHeader(project, frames, mode, diagnostics, backend),
     'rm_ui.c': emitSource(project, frames, mode),
-    'rm_ui_port.h': emitPortHeader(project),
+    'rm_ui_port.h': emitPortHeader(project, backend),
     'CMakeLists.txt': cmakeLines.join('\n'),
     'README.md': emitReadme(project, frames, mode, diagnostics),
   };
@@ -964,7 +967,7 @@ function generate(project, opts) {
       bytes: packets.reduce((a, p) => a + 15 + p.payload.length, 0),
     };
   }
-  return { ok: !diagnostics.some(d => d.level === 'error'), mode, files, diagnostics, stats };
+  return { ok: !diagnostics.some(d => d.level === 'error'), mode, backend, files, diagnostics, stats };
 }
 
 RMU.generateC = generate;

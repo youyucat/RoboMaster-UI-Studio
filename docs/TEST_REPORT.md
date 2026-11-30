@@ -129,6 +129,8 @@ gcc -std=c11 -Wall -Wextra -Werror -c rm_ui.c -I.
 | PNG 导出 | PASS：1920×1080、透明底、20 图、约 66KB |
 | SVG 导出 | PASS：20 图生成 6 条 line、79 个 text 节点，约 13.7KB，可缩放 |
 | 工程复制 | PASS：一键生成「current 副本」，帧/场景/代码随工程复制 |
+| C 后端导出 | PASS：raw/payload/native 三种 `rm_ui.h` 均带正确 `RM_UI_BACKEND`，gcc 编译通过 |
+| GitHub Actions | PASS：`test.yml` 在 push/PR 执行 `node tests/run.js` |
 | 1280×560 布局 | PASS，操作栏与弹窗无横向溢出 |
 | 控制台未捕获异常 | 0（测试路径） |
 

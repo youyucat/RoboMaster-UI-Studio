@@ -259,6 +259,10 @@ test('codegen: 混合模式静态/动态分组, 默认即混合', () => {
   assert.ok(h.includes('RM_UI_BACKEND'), '缺少后端选项');
   assert.ok(!c.includes('rm_ui_clear_all'), '不应导出 clear_all 核弹');
   assert.ok(!c.includes('memset(payload, 0, sizeof(payload))'), '不应零填充包');
+  const rp = RMU.generateC(p, { mode: 'mixed', backend: 'payload' });
+  const rn = RMU.generateC(p, { mode: 'mixed', backend: 'native' });
+  assert.ok(rp.files['rm_ui.h'].includes('#define RM_UI_BACKEND 1'), 'payload 后端未写入');
+  assert.ok(rn.files['rm_ui.h'].includes('#define RM_UI_BACKEND 2'), 'native 后端未写入');
 });
 
 test('cimport: rm_ui.c 反向恢复帧/图形/文本/数值', () => {
