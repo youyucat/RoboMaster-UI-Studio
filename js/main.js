@@ -77,6 +77,9 @@ $$('.modal-backdrop').forEach(m => m.addEventListener('mousedown', e => {
 /* ============ 启动 ============ */
 Model.loadSaved();
 View.init($('#cvMain'));
+$('#cvMain').addEventListener('pointerdown', () => {
+  if (Runner.playing) toast('播放中不能编辑，先点“停止”', 'info');
+}, true);
 View.fit();
 View.onCoords = (inWin, p) => {
   $('#coordReadout').textContent = inWin
@@ -964,6 +967,7 @@ $('#componentFile')?.addEventListener('change', async e => {
   const files = [...(e.target.files || [])];
   if (!files.length) return;
   e.target.value = '';
+  if (Runner.playing) Runner.stop();
   try {
     const cFiles = files.filter(f => /\.(c|h)$/i.test(f.name));
     let comp;
@@ -2088,6 +2092,7 @@ $('#fileOpen').addEventListener('change', async e => {
   const files = [...(e.target.files || [])];
   if (!files.length) return;
   e.target.value = '';
+  if (Runner.playing) Runner.stop();
   try {
     const cFiles = files.filter(f => /\.(c|h)$/i.test(f.name));
     let p, base;
@@ -2117,7 +2122,7 @@ $('#fileOpen').addEventListener('change', async e => {
     const tail = credit ? ` · 来源 ${credit}` : '';
     const warn = info && info.warnings && info.warnings.length ? `；${info.warnings[0]}` : '';
     if (info && info.fromC) {
-      toast(`已从 C 代码导入为新工程「${rec.name}」：${info.frames} 帧 / ${info.total} 图${tail}${warn}`, 'info');
+      toast(`已从 C 代码导入为新工程「${rec.name}」：${info.frames} 帧 / ${info.total} 图${tail}${warn}；可拖拽/双击编辑，播放时锁定`, 'info');
     } else if (info && info.placeholders) {
       toast(`已导入为新工程「${rec.name}」：${info.total} 个对象；${info.placeholders} 个缺少坐标，已按网格摆放${tail}`, 'info');
     } else if (info && info.renamed) {
@@ -2363,6 +2368,8 @@ const Runner = {
     this._loop = !!opts.loop; this._speed = opts.speed || 1; this._unit = opts.unit || '包';
     this._totalBytes = steps.reduce((a, s) => a + s.figs.length * 15 + 6, 0);
     this.playing = true;
+    const cv = $('#cvMain');
+    if (cv) { cv.dataset.prevCursor = cv.style.cursor || ''; cv.style.cursor = 'not-allowed'; cv.classList.add('is-playing'); }
     $('#playBadge').hidden = false;
     $('#btnPlay').textContent = '停止';
     this._resetAndRun();
@@ -2440,6 +2447,8 @@ const Runner = {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     if (!this.playing) return;
     this.playing = false;
+    const cv = $('#cvMain');
+    if (cv) { cv.style.cursor = cv.dataset.prevCursor || ''; cv.classList.remove('is-playing'); }
     this.runtimeMap = null;
     View.setRuntime(null);
     $('#playBadge').hidden = true;

@@ -1662,3 +1662,5 @@ kbd {
 .robot-id-option:hover,
 .robot-id-option:focus-visible { background: var(--bg-hover); outline: none; }
 .robot-id-option[aria-selected="true"] { background: var(--accent); color: #fff; }
+
+#cvMain.is-playing { cursor: not-allowed; }

@@ -484,6 +484,7 @@ function parseCallProject(text, filename) {
   p.cur = 'default';
   p.components = [];
   p.robotSeason = 2027;
+  withoutReferenceBg(p);
   Object.defineProperty(p, '_importInfo', {
     value: { total: figs.length, frames: 1, fromC: true, sourceName: String(filename || ''), generic: true, warnings: [] },
     enumerable: false,
@@ -635,6 +636,7 @@ function parseGenericProject(text, filename) {
   p.cur = 'default';
   p.components = [];
   p.robotSeason = 2027;
+  withoutReferenceBg(p);
   Object.defineProperty(p, '_importInfo', {
     value: {
       total: figs.length,
@@ -647,6 +649,11 @@ function parseGenericProject(text, filename) {
     enumerable: false,
   });
   return p;
+}
+
+function withoutReferenceBg(project) {
+  project.bg = Object.assign({ enabled: false, opacity: 0.45, custom: null }, project.bg || {}, { enabled: false, custom: null });
+  return project;
 }
 
 function parseGeneratedProject(text, filename) {
@@ -695,7 +702,7 @@ function parseGeneratedProject(text, filename) {
     },
     enumerable: false,
   });
-  return project;
+  return withoutReferenceBg(project);
 }
 
 function parseProject(text, filename) {
