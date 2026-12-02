@@ -338,10 +338,17 @@ const Model = {
   },
 
   /* ---- 图形操作 ---- */
+  /* 优先保留调用方给的名字（导入真实工程时要和固件里的 sd0/hb1 对上），
+   * 只有非法/重名才自动分配。 */
+  _pickName(figs, preferred) {
+    const name = String(preferred == null ? '' : preferred);
+    const ok = /^[\x20-\x7e]{1,3}$/.test(name) && !figs.some(f => f.name === name);
+    return ok ? name : RMU.nextName(figs);
+  },
   addFigure(fig) {
     const figs = this.curFigs();
     this.pushHistory();
-    fig.name = RMU.nextName(figs);
+    fig.name = this._pickName(figs, fig.name);
     figs.push(fig);
     this.emit({ changed: true, redraw: true });
     return fig;
@@ -357,7 +364,7 @@ const Model = {
     const gid = this.nextGroupId();
     const groupIds = new Map();
     for (const f of list) {
-      f.name = RMU.nextName(figs);
+      f.name = this._pickName(figs, f.name);
       if (f._groupKey) {
         if (!groupIds.has(f._groupKey)) groupIds.set(f._groupKey, groupIds.size ? this.nextGroupId() : gid);
         f._group = groupIds.get(f._groupKey);
@@ -532,7 +539,13 @@ const Model = {
   },
 
   /* ---- 校验 ---- */
-  validateCur() { return RMU.validateFrame(this.curFigs()); },
+  validateCur() {
+    const items = RMU.validateFrame(this.curFigs());
+    /* 导入时静态分析出的"客户端行为与画布不一致"项，排在最前面 */
+    const extra = this.s.project && this.s.project.clientIssues;
+    if (Array.isArray(extra) && extra.length) items.unshift(...extra);
+    return items;
+  },
 
   /* ---- 协议导出视图 ---- */
   protoSummary() {

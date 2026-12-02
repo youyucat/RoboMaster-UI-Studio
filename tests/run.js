@@ -9,6 +9,7 @@ global.window = global.window || {};
 require('../js/protocol.js');
 require('../js/transform.js');
 require('../js/dynamic.js');
+require('../js/fwsim.js');
 require('../js/presets.js');
 require('../js/shared.js');
 require('../js/clogic.js');
@@ -709,6 +710,271 @@ test('bin: 导出帧数与串口帧一致', () => {
   p.frames.default = fixtures.map(f => Object.assign({}, f));
   const frames = RMU.frameToSerialFrames(fixtures, 1, 0);
   assert.strictEqual(RMU.exportBin(p).length, RMU.concatFrames(frames).length);
+});
+
+/* ---------- 2026-12-02: 固件行为仿真 + 客户端模型 ---------- */
+
+function simProject() {
+  const p = RMU.emptyProject();
+  p.frames.default = [
+    { name: 'sl0', type: 'line', x: 710, y: 540, x2: 1210, y2: 540, width: 3, color: 'white', layer: 7, role: 'static' },
+    { name: 'ss0', type: 'text', x: 150, y: 750, fontSize: 15, text: 'SPIN', width: 2, color: 'white', layer: 8, role: 'static' },
+    { name: 'sd0', type: 'text', x: 240, y: 750, fontSize: 15, text: 'OFF [Q]', width: 2, color: 'white', layer: 8, role: 'dynamic', padTo: 18 },
+  ];
+  return p;
+}
+
+test('fwsim: 开机一次 ADD，静态/动态都先建出图元', () => {
+  const s = RMU.FwSim.createSession(simProject());
+  s.boot();
+  const names = s.figures.map(f => f.name).sort();
+  assert.deepStrictEqual(names, ['sd0', 'sl0', 'ss0']);
+  assert.ok(s.packets[0].op === 'delAll', '开机先清屏');
+  assert.ok(s.packets.some(p => p.op === 'add'), '有 ADD 包');
+  assert.ok(!s.packets.some(p => p.op === 'change'), '开机不发 CHANGE');
+});
+
+test('fwsim: 状态变化只发变化项，且是 CHANGE', () => {
+  const p = simProject();
+  const s = RMU.FwSim.createSession(p);
+  s.boot();
+  const before = s.packets.length;
+  const next = p.frames.default.map(f => Object.assign({}, f));
+  next.find(f => f.name === 'sd0').text = 'VARY [Q/C]';
+  const sent = s.update(next);
+  assert.strictEqual(sent.length, 1, '只发 1 个字符包');
+  assert.strictEqual(s.packets.length, before + 1);
+  assert.strictEqual(sent[0].op, 'change');
+  assert.strictEqual(sent[0].figs[0].name, 'sd0');
+  assert.strictEqual(s.figures.find(f => f.name === 'sd0').text, 'VARY [Q/C]');
+  assert.ok(!sent.some(pk => pk.figs.some(f => f.name === 'ss0')), '静态标签不参与 CHANGE');
+});
+
+test('client: CHANGE 改颜色不生效（实车确认）', () => {
+  const p = simProject();
+  const s = RMU.FwSim.createSession(p);
+  s.boot();
+  const next = p.frames.default.map(f => Object.assign({}, f));
+  const target = next.find(f => f.name === 'sd0');
+  target.text = 'VARY [Q/C]';
+  target.color = 'green';                 // 固件以为能变绿
+  s.update(next);
+  const shown = s.figures.find(f => f.name === 'sd0');
+  assert.strictEqual(shown.text, 'VARY [Q/C]', '文本会变');
+  assert.strictEqual(shown.color, 'white', '颜色不会变 —— 客户端对 CHANGE 的 color 不敏感');
+});
+
+test('client: CHANGE 找不到目标 → 整包丢弃', () => {
+  const c = RMU.Client.create();
+  const rec = RMU.Client.apply(c, { op: 'change', figs: [{ name: 'zz9', type: 'text', layer: 8, text: 'X' }] });
+  assert.strictEqual(rec.results[0].ok, false);
+  assert.strictEqual(rec.results[0].kind, 'dropped');
+  assert.strictEqual(RMU.Client.figures(c).length, 0);
+});
+
+test('client: 字符超过 20 格被截断（DEV-13 实车证据）', () => {
+  assert.strictEqual(RMU.CLIENT_MAX_CELLS, 20);
+  const long = RMU.clientVisible({ type: 'text', text: 'TIER:NORMAL 6.0/s [X]' });  // 21 字符
+  assert.strictEqual(long.text.length, 20);
+  assert.ok(!long.text.includes(']'), '末尾 ] 被截 —— 与实车截图一致');
+  assert.strictEqual(long._clipped, true);
+  const ok = RMU.clientVisible({ type: 'text', text: 'NORMAL 6.0/s [X]  ' });       // 16+2 = 18
+  assert.strictEqual(ok.text.length, 18);
+  assert.strictEqual(ok._clipped, false);
+});
+
+test('fwsim: 客户端重连清空后，靠周期重发逐个长回来', () => {
+  const s = RMU.FwSim.createSession(simProject(), { stepMs: 150 });
+  s.boot();
+  assert.strictEqual(s.figures.length, 3);
+  s.reconnect();
+  assert.strictEqual(s.figures.length, 0, '重连瞬间客户端是空的');
+  s.advance(150);                       // 第 1 步
+  assert.strictEqual(s.figures.length, 1);
+  s.advance(600);                       // 够走完剩下 2 步
+  assert.strictEqual(s.figures.length, 3, '重发一轮后全部恢复');
+  /* 每步实际耗时 = 发送阻塞 34ms + 节拍 150ms，所以 16 步约 2.9s */
+  assert.ok(s.clock >= 3 * 150, '时钟按真实阻塞推进');
+});
+
+test('client: 按层号升序渲染，大层在上', () => {
+  const c = RMU.Client.create();
+  RMU.Client.apply(c, { op: 'add', figs: [
+    { name: 'b', layer: 9, type: 'line', x: 0, y: 0, x2: 1, y2: 1 },
+    { name: 'a', layer: 7, type: 'line', x: 0, y: 0, x2: 1, y2: 1 },
+  ] });
+  assert.deepStrictEqual(RMU.Client.figures(c).map(f => f.name), ['a', 'b']);
+});
+
+test('fwsim: 产出真实 0x0301 字节帧，且状态变化走 CHANGE + CRC 可解码', () => {
+  const p = simProject();
+  const s = RMU.FwSim.createSession(p, { bytes: true, robotId: 3 });
+  s.boot();
+  const next = p.frames.default.map(f => Object.assign({}, f));
+  const target = next.find(f => f.name === 'sd0');
+  target.text = 'VARY [Q/C]';
+  target.color = 'green';
+  s.update(next);
+
+  const st = s.byteStats;
+  assert.ok(st.packets > 0, '有真实字节帧');
+  assert.ok(st.bytes > 0);
+
+  /* 逐字节喂给串口解码器：包数必须一致（帧结构/CRC 正确才能被解出来） */
+  const bytes = RMU.concatFrames(s.byteFrames);
+  let pkts = 0;
+  const dec = new window.SerialDecoder({ onPacket: () => { pkts++; } });
+  for (const b of bytes) dec.feed(Uint8Array.of(b));
+  assert.strictEqual(pkts, st.packets, 'fwsim 字节流必须能被 0x0301 解码器完整还原');
+
+  /* CHANGE 包里必须带新文本，且 operate = 2 */
+  const changePkt = s.packets.find(x => x.op === 'change');
+  assert.ok(changePkt, '有 CHANGE 包');
+  assert.strictEqual(changePkt.figs[0]._op, 2, 'operate=2');
+  const ascii = String.fromCharCode(...RMU.concatFrames(changePkt.frames));
+  assert.ok(ascii.includes('VARY [Q/C]'), 'CHANGE 帧携带新文本');
+});
+
+test('fwsim: 清屏帧走 0x0100 删除全部', () => {
+  const s = RMU.FwSim.createSession(simProject(), { bytes: true, robotId: 3 });
+  s.boot();
+  const clear = s.packets[0];
+  assert.strictEqual(clear.op, 'delAll');
+  assert.strictEqual(clear.frames.length, 1);
+  const f = clear.frames[0];
+  /* 帧布局: SOF(0) len(1-2) seq(3) crc8(4) cmd(5-6) content_id(7-8) sender(9-10) receiver(11-12) payload(13..) crc16 */
+  assert.strictEqual(f[0], 0xA5);
+  assert.strictEqual(f[5], 0x01, 'cmd_id 低字节');
+  assert.strictEqual(f[6], 0x03, 'cmd_id 高字节 → 0x0301');
+  assert.strictEqual(f[7], 0x00, 'content_id 低字节');
+  assert.strictEqual(f[8], 0x01, 'content_id 高字节 → 0x0100');
+  assert.strictEqual(f[9], 3, 'sender = 机器人 ID');
+  assert.strictEqual(f[11], 0x03, 'receiver 低字节');
+  assert.strictEqual(f[12], 0x01, 'receiver 高字节 → 0x0103 = 客户端');
+  assert.strictEqual(f[13], 2, 'del_type = 2 (删除全部)');
+});
+
+function bitsOf(fig) {
+  const by = RMU.encodeFigure(fig, 1);
+  const bf1 = by[3] | by[4] << 8 | by[5] << 16 | by[6] << 24;
+  const bf2 = by[7] | by[8] << 8 | by[9] << 16 | by[10] << 24;
+  const bf3 = by[11] | by[12] << 8 | by[13] << 16 | by[14] << 24;
+  return {
+    a: bf1 >>> 14 & 511, b: bf1 >>> 23 & 511,
+    w: bf2 & 1023, x: bf2 >>> 10 & 2047, y: bf2 >>> 21 & 2047,
+    c: bf3 & 1023, d: bf3 >>> 10 & 2047, e: bf3 >>> 21 & 2047,
+  };
+}
+
+test('protocol: 浮点按官方表 2-24 编码（details_b 不影响显示）', () => {
+  const bits = bitsOf({ name: 'sd5', type: 'float', x: 750, y: 230, fontSize: 18, value: 24, decimals: 2, width: 2, color: 'green', layer: 8 });
+  assert.strictEqual(bits.a, 18, '字号进 a');
+  assert.strictEqual(bits.b, 0, '浮点的 b(details_b) 必须是 0 —— 官方写的是 No effect');
+  const n = bits.c | (bits.d << 10) | (bits.e << 21);
+  assert.strictEqual(n, 24000, 'value×1000 按 10/11/11 拆分');
+  /* decimals 只是设计器预览精度，不参与编码 */
+  const d = bitsOf({ name: 'sd6', type: 'float', x: 0, y: 0, fontSize: 15, value: 1.5, decimals: 3, width: 2, color: 'green', layer: 0 });
+  assert.strictEqual(d.b, 0);
+});
+
+test('protocol: 字符线宽保留用户值，不再被强制成 字号/10', () => {
+  const bits = bitsOf({ name: 'ss0', type: 'text', x: 150, y: 750, fontSize: 15, text: 'SPIN', width: 2, color: 'white', layer: 8 });
+  assert.strictEqual(bits.w, 2);
+  assert.strictEqual(bits.b, 4, 'b = 字符串长度');
+  const bits2 = bitsOf({ name: 'ss1', type: 'text', x: 0, y: 0, fontSize: 30, text: 'A', width: 3, color: 'white', layer: 0 });
+  assert.strictEqual(bits2.w, 3, '字号 30 时线宽仍是 3，不是 3 以外的推算值');
+});
+
+test('protocol: 字符步进 = 字符数 × 字号 × 字距比', () => {
+  /* 字距比可标定（客户端字模宽度未公开），断言只锁"步进和字符数成正比" */
+  const w1 = RMU.textWidth('LOADER', 15);
+  const w2 = RMU.textWidth('LOADER', 30);
+  assert.strictEqual(w2, w1 * 2, '字号翻倍步进翻倍');
+  assert.strictEqual(RMU.textWidth('LOADER' + 'X', 15), w1 + 15 * RMU.CELL_RATIO, '每字符步进 = 字号 × 字距比');
+  assert.strictEqual(RMU.textWidth('', 15), 0);
+  /* 设计层的列预算按满字格算：RC LOADER 6×15=90 → 值列 240 */
+  assert.strictEqual(6 * 15, 90);
+});
+
+test('protocol: 浮点显示文本按小数位数补零', () => {
+  assert.strictEqual(RMU.figureText({ type: 'float', value: 24, decimals: 2 }), '24.00');
+  assert.strictEqual(RMU.figureText({ type: 'float', value: 24, decimals: 0 }), '24');
+  assert.strictEqual(RMU.figureText({ type: 'int', value: 24.6 }), '25');
+});
+
+test('protocol: 角色推断（数值/绑定=动态，标签=静态，显式优先）', () => {
+  assert.strictEqual(RMU.figureRole({ type: 'float', value: 0 }), 'dynamic');
+  assert.strictEqual(RMU.figureRole({ type: 'int', value: 0 }), 'dynamic');
+  assert.strictEqual(RMU.figureRole({ type: 'text', text: 'SPIN' }), 'static');
+  assert.strictEqual(RMU.figureRole({ type: 'text', text: 'ON', dyn: { enabled: true } }), 'dynamic');
+  assert.strictEqual(RMU.figureRole({ type: 'text', text: 'ON', role: 'dynamic' }), 'dynamic');
+  assert.strictEqual(RMU.figureRole({ type: 'line', role: 'static' }), 'static');
+});
+
+test('protocol: 不再按层数报警（官方只限单包 7 图）', () => {
+  const figs = [];
+  for (let i = 0; i < 12; i++) figs.push({ name: 'T' + i, type: 'line', x: i, y: 0, x2: i, y2: 10, width: 2, color: 'white', layer: 8 });
+  const items = RMU.validateFrame(figs);
+  assert.ok(!items.some(it => it.msg && it.msg.includes('每层')), '不应出现每层 7 图警告');
+});
+
+test('cimport: 识别 TDT 风格 UILineDraw/UICharDraw 并区分静/动', () => {
+  const src = `
+  void UI_Init(void) {
+    UILineDraw(&l0, "sl0", UI_Graph_ADD, 7, UI_Color_White, 3, 710, 540, 1210, 540);
+    UIGraphRefresh(&id, 1, l0);
+    UICharDraw(&s0, "ss0", UI_Graph_ADD, 8, UI_Color_White, 15, 2, 150, 750, "SPIN");
+    UICharRefresh(&id, s0);
+    UICharDraw(&d0, "sd0", UI_Graph_ADD, 8, UI_Color_White, 15, 2, 240, 750, "%s", buf);
+    UICharRefresh(&id, d0);
+  }
+  void UI_Task(void) {
+    UICharDraw(&d0, "sd0", UI_Graph_Change, 8, UI_Color_Green, 15, 2, 240, 750, "%s", buf);
+    UICharRefresh(&id, d0);
+    UIFloatDraw(&dead, "zz9", UI_Graph_Change, 8, UI_Color_White, 15, 2, 2, 700, 505, 0);
+  }`;
+  const p = RMU.importCProject(src, 'tdt.c');
+  const figs = p.frames[p.cur];
+  assert.strictEqual(figs.length, 3, '只保留 ADD 过的图元，CHANGE 死代码剔除');
+  const byName = Object.fromEntries(figs.map(f => [f.name, f]));
+  assert.ok(byName.sl0 && byName.sl0.type === 'line');
+  assert.strictEqual(byName.sl0.x, 710);
+  assert.strictEqual(byName.sl0.x2, 1210);
+  assert.strictEqual(RMU.figureRole(byName.ss0), 'static');
+  assert.strictEqual(RMU.figureRole(byName.sd0), 'dynamic');
+  assert.strictEqual(byName.ss0.text, 'SPIN');
+  assert.strictEqual(byName.ss0.width, 2, '字符线宽保留调用参数');
+});
+
+test('cimport: 浮点导入保留小数位数', () => {
+  const src = `
+  void UI_Init(void) {
+    UIFloatDraw(&h, "hx2", UI_Graph_ADD, 8, UI_Color_Green, 15, 3, 2, 700, 505, 12345);
+    UIGraphRefresh(&id, 1, h);
+  }`;
+  const p = RMU.importCProject(src, 'f.c');
+  const f = p.frames[p.cur][0];
+  assert.strictEqual(f.type, 'float');
+  assert.strictEqual(f.decimals, 3);
+  assert.strictEqual(f.value, 12.345);
+  assert.strictEqual(f.width, 2);
+});
+
+test('codegen: 静态图元只出现在 init，动态图元进 update', () => {
+  const p = RMU.emptyProject();
+  p.frames.default = [
+    { name: 'L01', type: 'line', x: 0, y: 0, x2: 100, y2: 0, width: 2, color: 'white', layer: 7, role: 'static' },
+    { name: 'T01', type: 'text', x: 150, y: 750, fontSize: 15, text: 'SPIN', width: 2, color: 'white', layer: 8, role: 'static' },
+    { name: 'T02', type: 'text', x: 240, y: 750, fontSize: 15, text: 'OFF', width: 2, color: 'white', layer: 8, role: 'dynamic' },
+  ];
+  const r = RMU.generateC(p, { mode: 'mixed' });
+  assert.ok(r.ok);
+  const c = r.files['rm_ui.c'];
+  assert.ok(/rm_ui_default_dyn_texts\[1\]\s*=\s*\{\s*&rm_ui_default_T02\s*\}/.test(c), 'dyn_texts 只含动态字符');
+  assert.ok(c.includes('rm_ui_send_text(&rm_ui_default_T01)'), '静态字符在 init 里单独发一次');
+  assert.ok(!/dyn_texts\[1\]\s*=\s*\{[^}]*T01/.test(c), '静态字符不进动态组');
+  assert.ok(/\{ rm_ui_figure_t \*_b\[\] = \{ &rm_ui_default_L01 \}; rm_ui_send_figures\(_b, 1\); \}/.test(c), '静态线在 init 里按 ≤7 图成包发送');
+  assert.ok(!/dyn_figs\[[^\]]*\]\s*=\s*\{[^}]*L01/.test(c), '静态线不进动态组');
 });
 
 for (const r of out) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + (r.ok ? '' : ' :: ' + r.error));

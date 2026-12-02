@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261130ef">
+<link rel="stylesheet" href="css/style.css?v=20261202a">
 <script>
 /* 启动错误捕获: 控制台 + title 提示 */
 window.__errs = [];
@@ -93,6 +93,7 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
     </div>
   </div>
   <button class="tool-action" id="btnSerial" title="串口闭环与协议自检">串口</button>
+  <button class="tool-action" id="btnFwSim" title="固件仿真：按固件发送时序驱动 UI，画面即客户端画面">固件仿真</button>
   <button class="tool-action" id="btnAI" title="AI 设计接口：window.RMDesign / 本地 HTTP 网桥">AI</button>
   <button class="tool-action" id="btnHelp" title="协议与操作说明 (F1)">帮助</button>
   <span class="toolbar-sep"></span>
@@ -104,9 +105,11 @@ window.addEventListener('unhandledrejection', e => { window.__errs.push('promise
   <button class="tool-action" id="btnZoomOut" title="缩小 (Ctrl+-)">−</button>
   <span class="zoom-label" id="zoomLabel" title="点击恢复 100%">100%</span>
   <button class="tool-action" id="btnZoomIn" title="放大 (Ctrl++)">＋</button>
+  <button class="tool-action" id="btnRole" title="静/动视图：压暗静态图元，只突出运行期会变的动态图元">静/动</button>
+  <button class="tool-action" id="btnReconnect" title="模拟客户端重启/切视角：本地 UI 被清空，只发过一次的静态图元全部消失">重连后</button>
   <span class="toolbar-sep"></span>
-  <button class="tool-action active" id="btnBg" title="显示/隐藏客户端画面背景">背景</button>
-  <label class="bg-opacity" title="背景透明度"><input type="range" id="bgOpacity" min="10" max="95" value="45"></label>
+  <button class="tool-action" id="btnBg" title="显示/隐藏客户端画面背景">背景</button>
+  <label class="bg-opacity" title="背景透明度"><input type="range" id="bgOpacity" min="10" max="95" value="25"></label>
   <button class="tool-action" id="btnBgFile" title="替换背景截图">换背景</button>
   <input type="file" id="bgFile" accept="image/*" hidden>
   <span class="actionbar-hint">Q 旋转工具 · 空格+拖拽旋转 · 空白平移 · 滚轮缩放</span>
@@ -577,6 +580,46 @@ curl -X POST http://127.0.0.1:8770/command \
 </div>
 
 <!-- C 状态模拟 -->
+<div class="modal-backdrop" id="modalFwSim" hidden>
+  <div class="modal modal-credit" role="dialog" aria-modal="true" aria-label="固件仿真">
+    <header class="modal-head">
+      <h2>固件仿真 <span class="serial-state" id="fwsimState">未启动</span></h2>
+      <div class="modal-head-actions">
+        <button class="btn btn-sm" id="fwsimExport" title="把这次会话真实发过的 0x0301 字节帧导出成 .bin，可喂给串口/桥">导出 .bin</button>
+        <button class="btn btn-sm" id="fwsimReconnect">客户端重连</button>
+        <button class="btn btn-sm" id="fwsimReset">恢复</button>
+        <button class="icon-btn modal-close" data-close aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="modal-body">
+      <p class="serial-hint">
+        按固件的方式发 <span class="mono-x">0x0301</span>：开机一次 ADD，状态变化只发变化项用 CHANGE，
+        每 150ms 重发 1 个图元自愈；每帧按 <span class="mono-x">34ms</span> 阻塞推进。
+        画布显示的是<b>客户端实际画面</b>（CHANGE 不改颜色、字符截断到 20 格、未 ADD 的 CHANGE 丢弃）。
+      </p>
+      <div class="fwsim-row">
+        <span class="fwsim-label">字距 (字格 / 字号)</span>
+        <select class="select" id="fwsimCellRatio" title="客户端字距：用真实截图标定 = 1.0（字格就是字号）">
+          <option value="1">1.00 · 实测标定值</option>
+          <option value="0.95">0.95</option>
+          <option value="0.9">0.90</option>
+          <option value="0.85">0.85</option>
+          <option value="1.05">1.05</option>
+        </select>
+      </div>
+      <div id="fwsimControls" class="fwsim-controls"></div>
+      <div class="scenario-box">
+        <div class="scenario-head"><span>UI 链路</span><span>导入代码时识别出来的因果</span></div>
+        <div id="fwsimChain" class="fwsim-chain"></div>
+      </div>
+      <div class="scenario-box">
+        <div class="scenario-head"><span>发送记录</span><span id="fwsimCount"></span></div>
+        <div id="fwsimLog" class="fwsim-log"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-backdrop" id="modalCLogic" hidden>
   <div class="modal modal-credit" role="dialog" aria-modal="true" aria-label="C 状态模拟">
     <header class="modal-head">
@@ -661,21 +704,23 @@ curl -X POST http://127.0.0.1:8770/command \
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<script src="js/protocol.js?v=20261130ef"></script>
-<script src="js/transform.js?v=20261130ef"></script>
-<script src="js/dynamic.js?v=20261130ef"></script>
-<script src="js/codegen.js?v=20261130ef"></script>
-<script src="js/projects.js?v=20261130ef"></script>
-<script src="js/model.js?v=20261130ef"></script>
-<script src="js/view.js?v=20261130ef"></script>
-<script src="js/presets.js?v=20261130ef"></script>
-<script src="js/shared.js?v=20261130ef"></script>
-<script src="js/clogic.js?v=20261130ef"></script>
-<script src="js/cimport.js?v=20261130ef"></script>
-<script src="js/ai-api.js?v=20261130ef"></script>
-<script src="js/main.js?v=20261130ef"></script>
-<script src="js/serial.js?v=20261130ef"></script>
-<script src="js/elf.js?v=20261130ef"></script>
-<script src="js/elfdwarf.js?v=20261130ef"></script>
+<script src="js/protocol.js?v=20261202a"></script>
+<script src="js/font.js?v=20261202a"></script>
+<script src="js/transform.js?v=20261202a"></script>
+<script src="js/dynamic.js?v=20261202a"></script>
+<script src="js/fwsim.js?v=20261202a"></script>
+<script src="js/codegen.js?v=20261202a"></script>
+<script src="js/projects.js?v=20261202a"></script>
+<script src="js/model.js?v=20261202a"></script>
+<script src="js/view.js?v=20261202a"></script>
+<script src="js/presets.js?v=20261202a"></script>
+<script src="js/shared.js?v=20261202a"></script>
+<script src="js/clogic.js?v=20261202a"></script>
+<script src="js/cimport.js?v=20261202a"></script>
+<script src="js/ai-api.js?v=20261202a"></script>
+<script src="js/main.js?v=20261202a"></script>
+<script src="js/serial.js?v=20261202a"></script>
+<script src="js/elf.js?v=20261202a"></script>
+<script src="js/elfdwarf.js?v=20261202a"></script>
 </body>
 </html>

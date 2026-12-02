@@ -12,3 +12,7 @@ build/
 
 # AI/MCP generated exports
 .ai-exports/
+
+# Local agent work logs / analysis evidence (scratch)
+.workbuddy/
+docs/analysis/

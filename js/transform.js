@@ -9,6 +9,7 @@
  * ============================================================ */
 'use strict';
 (function() {
+const RMU = window.RMU;
 const L = window.RMU.LIMITS;
 const TAU = Math.PI * 2;
 
@@ -33,10 +34,7 @@ function oddQuarter(deg) {
   return q === 1 || q === -1;
 }
 function textOf(f) {
-  if (f.type === 'text') return String(f.text || '');
-  if (f.type === 'int') return String(Math.round(f.value || 0));
-  if (f.type === 'float') return String(Number(Number(f.value || 0).toFixed(3)));
-  return '';
+  return RMU.figureText ? RMU.figureText(f) : String((f && f.text) || '');
 }
 function figBounds(f) {
   switch (f.type) {
@@ -48,10 +46,10 @@ function figBounds(f) {
       return { x0: f.x - f.rx, x1: f.x + f.rx, y0: f.y - f.ry, y1: f.y + f.ry };
     case 'text': case 'int': case 'float': {
       const label = textOf(f);
-      const cell = f.cell && /^[\x20-\x7e]*$/.test(label);
       const fs = f.fontSize || 20;
-      const w = fs * (cell ? 1 : 0.62) * label.length;
-      return { x0: f.x, x1: f.x + w, y0: f.y - fs * 0.3, y1: f.y + fs };
+      /* 等宽字格: 宽 = 字符数 × 字号, 高 = 字号 */
+      /* 锚点 = 文字框上沿（屏幕坐标），框向协议 -y 延伸 fs */
+      return { x0: f.x, x1: f.x + (RMU.textWidth ? RMU.textWidth(label, fs) : fs * label.length), y0: f.y - fs, y1: f.y };
     }
   }
   return null;

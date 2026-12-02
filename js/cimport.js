@@ -301,6 +301,7 @@ function genericFigure(rec, figs) {
     const raw = f.number != null ? f.number : (f.value || 0);
     const expr = rec.exprs && rec.exprs.number;
     fig.value = type === 'float' ? (/\./.test(expr || '') && !/[A-Za-z_]/.test(expr || '') ? Number(expr) : raw / 1000) : raw;
+    if (type === 'float') fig.decimals = f.decimals != null ? f.decimals : RMU.DEFAULT_DECIMALS;
   } else if (type === 'text') {
     fig.fontSize = f.fontSize != null ? f.fontSize : (f.font_size || 20);
     fig.text = String(rec.text || f.text || '').slice(0, RMU.LIMITS.textMax);
@@ -701,6 +702,13 @@ function parseCallProject(text, filename) {
   if (!bodies.length) throw new Error('未找到 C 函数体');
   const stringVars = new Map();
   const seenTargets = new Set();
+  /* 只有真正被 ADD 过的图元才会出现在客户端上；只被 CHANGE 引用的名字是死代码。
+   * 同时记录「是否被 CHANGE 过」来区分静态/动态。 */
+  const addSeen = new Set();
+  const changeSeen = new Set();
+  /* 每个名字的全部调用记录，用于「客户端一致性诊断」：
+   * 客户端对 CHANGE 的 color 不敏感、CHANGE 会移动对象、重复 ADD 会重建。 */
+  const callLog = new Map();
   const figs = [];
   const geoStates = collectGeometryStates(src, macros);
   const geoFieldMap = new Map();
@@ -727,7 +735,11 @@ function parseCallProject(text, filename) {
     });
   };
   for (const body of bodies) {
-    const callRe = /\b([A-Za-z_]\w*(?:_draw|status_text))\s*\(/gi;
+    /* 兼容两种命名：
+     *   南航/本工具  referee_ui_line_draw(...)
+     *   TDT/跃鹿    UILineDraw(...)            ← 社区最主流，之前完全认不出
+     */
+    const callRe = /\b([A-Za-z_]\w*(?:_draw|Draw|status_text))\s*\(/g;
     let m;
     while ((m = callRe.exec(body))) {
       const open = body.indexOf('(', m.index);
@@ -742,7 +754,7 @@ function parseCallProject(text, filename) {
         }
         continue;
       }
-      if (!fn.includes('_draw')) continue;
+      if (!fn.endsWith('draw')) continue;
       let type = '', fields = {}, text = '', geomExprs = null;
       if (fn.includes('line')) {
         type = 'line';
@@ -766,7 +778,7 @@ function parseCallProject(text, filename) {
         geomExprs = { x: args[8], y: args[9], rx: args[10], ry: args[11] };
       } else if (fn.includes('float') || fn.includes('double')) {
         type = 'float';
-        fields = { type: 5, fontSize: num(args[5]), width: num(args[7]), x: num(args[8]), y: num(args[9]), number: num(args[10]) };
+        fields = { type: 5, fontSize: num(args[5]), decimals: num(args[6]), width: num(args[7]), x: num(args[8]), y: num(args[9]), number: num(args[10]) };
       } else if (fn.includes('int')) {
         type = 'int';
         fields = { type: 6, fontSize: num(args[5]), width: num(args[6]), x: num(args[7]), y: num(args[8]), number: num(args[9]) };
@@ -780,6 +792,19 @@ function parseCallProject(text, filename) {
       const layer = num(args[3]);
       const color = num(args[4]);
       const label = unquote(args[1]) || ('call_' + figs.length);
+      /* 操作码: 1=ADD 2=CHANGE 3=DEL */
+      const opCode = num(args[2]);
+      if (opCode === 1) addSeen.add(label);
+      else if (opCode === 2) changeSeen.add(label);
+      if (opCode === 1 || opCode === 2) {
+        if (!callLog.has(label)) callLog.set(label, []);
+        callLog.get(label).push({
+          op: opCode, type,
+          x: Number(fields.x) || 0, y: Number(fields.y) || 0,
+          fs: Number(fields.fontSize) || 0, w: Number(fields.width) || 0,
+          color,
+        });
+      }
       if (type !== 'text' && type !== 'int' && type !== 'float') {
         const ck = COLORS[num(args[4])] || null;
         if (ck) {
@@ -819,13 +844,83 @@ function parseCallProject(text, filename) {
       }
     }
   }
-  if (!figs.length) throw new Error('未识别到 referee_ui_*_draw 调用');
+  if (!figs.length) throw new Error('未识别到 UI 绘制调用（支持 referee_ui_*_draw / UILineDraw / UICharDraw 等写法）');
+
+  /* 剔除只在 CHANGE 分支里出现、从未 ADD 过的名字（典型的死代码/已删除模块）。
+   * 客户端没有对应图元时 CHANGE 无效，所以它们本来就不会显示。 */
+  const live = figs.filter(f => addSeen.has(f.name) || addSeen.has(f.label));
+  if (live.length) { figs.length = 0; figs.push(...live); }
+
+  /* 静态/动态：被 CHANGE 过、或本身就是数值图元的 → 动态；其余 → 静态 */
+  for (const f of figs) {
+    const changed = changeSeen.has(f.name) || changeSeen.has(f.label);
+    f.role = (changed || f.type === 'int' || f.type === 'float') ? 'dynamic' : 'static';
+  }
+
+  /* 定宽文本：源码里若有 *_status_len = N 之类的补空格约定，动态行必须等长，
+   * 否则 CHANGE 覆盖会残留旧字符（这是真实固件的硬性做法，不是可选优化）。 */
+  const lenConst = src.match(/(?:static\s+)?(?:const\s+)?(?:size_t|uint8_t|uint16_t|int)\s+\w*status_len\w*\s*=\s*(\d+)\s*;/);
+  const padTo = lenConst ? Math.min(RMU.LIMITS.textMax, parseInt(lenConst[1], 10)) : 0;
+  if (padTo > 1) {
+    for (const f of figs) if (f.type === 'text' && f.role === 'dynamic') f.padTo = padTo;
+  }
+
+  /* ---- 客户端一致性诊断 ----------------------------------------------------
+   * 画布是"理想渲染"，客户端是有脾气的：
+   *   · CHANGE 的 color 不生效（要换色只能删层重画/重新 ADD）
+   *   · CHANGE 会按新坐标挪动图元，也会按新长度覆盖字符串（短串残留）
+   *   · 对同名重复 ADD 会重建对象（能自愈重连，但可能闪）
+   *   · 只被 CHANGE、从未 ADD 的名字直接丢弃
+   * 这里只用静态分析给出"客户端上会不一样"的地方，不改设计。 */
+  const clientIssues = [];
+  for (const [label, list] of callLog) {
+    const adds = list.filter(c => c.op === 1);
+    const chgs = list.filter(c => c.op === 2);
+    const base = adds[0];
+    if (!base) {
+      clientIssues.push({ level: 'warn', src: 'import', name: null,
+        msg: `${label} 只被 CHANGE 引用、从未 ADD —— 客户端没有这个图元，会直接丢弃该包` });
+      continue;
+    }
+    if (adds.length > 1) {
+      clientIssues.push({ level: 'info', src: 'import', name: label,
+        msg: `${label} 在 ${adds.length} 处以 ADD 发送 —— 客户端会重建该图元；重连能自愈，但可能闪，静态项发一次就够` });
+    }
+    if (chgs.some(c => c.color !== base.color)) {
+      clientIssues.push({ level: 'warn', src: 'import', name: label,
+        msg: `${label} 用 CHANGE 改颜色 —— 客户端对 CHANGE 的 color 不敏感，颜色不会变` });
+    }
+    const jump = chgs.find(c => c.x !== base.x || c.y !== base.y);
+    if (jump) {
+      clientIssues.push({ level: 'info', src: 'import', name: label,
+        msg: `${label} 有一处 CHANGE 用 (${jump.x},${jump.y})，与 ADD 的 (${base.x},${base.y}) 不同 —— 这段分支一旦执行，客户端会把图元挪过去` });
+    }
+    const fsJump = chgs.find(c => base.fs && c.fs && c.fs !== base.fs);
+    if (fsJump) {
+      clientIssues.push({ level: 'warn', src: 'import', name: label,
+        msg: `${label} 的 CHANGE 字号 ${fsJump.fs} 与 ADD 的 ${base.fs} 不同 —— 客户端字格宽度会变，右侧内容被顶开` });
+    }
+  }
+
+  /* 发送时序：referee_send 每帧固定 ~34ms 阻塞（RC 源码注释里写死的） */
+  const gCount = figs.filter(f => f.type !== 'text').length;
+  const tCount = figs.length - gCount;
+  const pktCount = Math.ceil(gCount / 7) + tCount;
+  const blockMs = pktCount * 34;
+  if (pktCount > 1) {
+    clientIssues.push({
+      level: blockMs > 100 ? 'warn' : 'info', src: 'import', name: null,
+      msg: `整帧 ${figs.length} 图 → ${pktCount} 包；按每帧 34ms 阻塞约 ${blockMs}ms。若塞进 100ms 刷新节拍会挤掉下一拍，客户端表现为漏更新/抖动`,
+    });
+  }
+
   const statesMap = collectCallStates(src, macros);
   const p = RMU.emptyProject();
   p.frames = { default: figs };
   p.cur = 'default';
   p.components = [];
   p.robotSeason = 2027;
+  if (clientIssues.length) p.clientIssues = clientIssues;
   const cLogic = RMU.parseCLogic ? RMU.parseCLogic(src, macros, statesMap) : { fields: [] };
   const geoFields = [...geoFieldMap.values()].map(x => x.gf);
   const colorFields = [];
@@ -845,6 +940,13 @@ function parseCallProject(text, filename) {
   cLogic.fields = (cLogic.fields || []).concat(geoFields, colorFields);
   if (cLogic.fields && cLogic.fields.length) RMU.applyCLogic(p, cLogic);
   else attachImportedDynamics(p, statesMap);
+
+  /* 凡是被挂上动态绑定的(颜色/几何/文本状态机)就是运行期会变的，角色纠正为动态。
+   * 典型：自瞄圆环用「删层 + ADD」换色，名字上永远看不到 CHANGE。 */
+  for (const f of figs) {
+    if (f.dyn && f.dyn.enabled) f.role = 'dynamic';
+  }
+
   withoutReferenceBg(p);
   Object.defineProperty(p, '_importInfo', {
     value: { total: figs.length, frames: 1, fromC: true, sourceName: String(filename || ''), generic: true, warnings: [] },

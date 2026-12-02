@@ -24,6 +24,8 @@ const View = {
   dragging: null,   // {mode:'move'|'scale'|'rotate'|'draw'|'pan', ...}
   hover: null,
   runtime: null,    // 播放时: 运行时图形列表(替代编辑内容)
+  roleView: false,  // 「静/动」角色视图: 压暗静态图元
+  reconnectView: false, // 「重连后」视图: 隐藏只发过一次的静态图元
   snapEnabled: true,/* 吸附/对齐辅助线 */
   currentColor: 'main', /* 新图形颜色, 由绘制工具面板选择 */
   currentWidth: 3,      /* 新图形线宽 */
@@ -439,6 +441,8 @@ const View = {
       layer: Model.curFigs().length ? Math.min(9, Model.protoSummary().maxLayer + 1) : 0,
       color: this.currentColor || 'main',
       width: Math.max(1, Math.min(L.widthMax, Math.round(this.currentWidth) || 3)),
+      /* 默认静态：新画的标签/图元不参与运行期更新；数值类型自动动态 */
+      role: 'static',
     };
     const [px0, py0, px, py] = [d.px0, d.py0, clampC(d.px), clampC(d.py)];
     switch (d.tool) {
@@ -460,8 +464,8 @@ const View = {
         return { ...base, type: 'arc', x: px0, y: py0, rx: Math.min(r, L.coordMax), ry: Math.min(r, L.coordMax), a0: 0, a1: 90 };
       }
       case 'text': return { ...base, type: 'text', x: px0, y: py0, fontSize: 24, text: 'TEXT', width: 2 };
-      case 'int': return { ...base, type: 'int', x: px0, y: py0, fontSize: 24, value: 0, width: 2 };
-      case 'float': return { ...base, type: 'float', x: px0, y: py0, fontSize: 24, value: 0, width: 2 };
+      case 'int': return { ...base, type: 'int', role: 'dynamic', x: px0, y: py0, fontSize: 24, value: 0, width: 2 };
+      case 'float': return { ...base, type: 'float', role: 'dynamic', x: px0, y: py0, fontSize: 24, value: 0, decimals: RMU.DEFAULT_DECIMALS, width: 2 };
     }
     return null;
   },
@@ -479,6 +483,7 @@ const View = {
       layer: Model.curFigs().length ? Math.min(9, Model.protoSummary().maxLayer + 1) : 0,
       color: this.currentColor || 'main',
       width: Math.max(1, Math.min(L.widthMax, Math.round(this.currentWidth) || 3)),
+      role: 'static',
       _groupKey: 'shape',
     };
     const line = (ax, ay, bx, by) => ({ ...base, type: 'line', x: Math.round(ax), y: Math.round(ay), x2: Math.round(bx), y2: Math.round(by) });
@@ -680,21 +685,18 @@ const View = {
       }
       case 'text': case 'int': case 'float': {
         const label = this.textOf(f);
-        const cell = f.cell && /^[\x20-\x7e]*$/.test(label);
-        const w = (f.fontSize || 20) * (cell ? 1 : 0.62) * label.length + 4;
-        const h = (f.fontSize || 20);
-        /* 文本以基线为 y: 向上覆盖整个字高, 避免点文字上半部分选不中 */
-        return px >= f.x - 4 && px <= f.x + w + 4 && py >= f.y - h * 0.95 && py <= f.y + h * 0.35;
+        const fs = f.fontSize || 20;
+        const w = RMU.textWidth(label, fs);
+        /* 字格:左边界 x,下边界 y,向上 fs、向右 len×fs */
+        /* 文字框:上沿在协议 y,向 -y 延伸 fs */
+        return px >= f.x - 4 && px <= f.x + w + 4 && py >= f.y - fs - 4 && py <= f.y + 4;
       }
     }
     return false;
   },
 
   textOf(f) {
-    if (f.type === 'text') return String(f.text || '');
-    if (f.type === 'int') return String(Math.round(f.value || 0));
-    if (f.type === 'float') return String(Number(Number(f.value || 0).toFixed(3)));
-    return '';
+    return RMU.figureText(f);
   },
 
   colorOf(f) {
@@ -737,7 +739,10 @@ const View = {
     }
 
     this.drawGrid(wx, wy, ww, wh);
-    if (!this.runtime) this.drawRuler(wx, wy, ww, wh);
+    if (!this.runtime) {
+      this.drawSafeArea(wx, wy, ww, wh);
+      this.drawRuler(wx, wy, ww, wh);
+    }
 
     /* 窗口裁剪 */
     ctx.save();
@@ -750,9 +755,13 @@ const View = {
     const fading = rotating ? new Set(Model.s.selected) : null;
     for (const f of figs) {
       if (f.name === this.inlineEditName) continue;
-      if (fading && fading.has(f.name)) ctx.globalAlpha = 0.22;
+      /* 客户端刚重启/切视角：本地 UI 被清空，只发过一次的静态图元要等下一轮重发才回来 */
+      if (!this.runtime && this.reconnectView && RMU.figureRole(f) === 'static') continue;
+      let dim = false;
+      if (fading && fading.has(f.name)) { ctx.globalAlpha = 0.22; }
+      else if (!this.runtime && this.roleView && RMU.figureRole(f) === 'static') { ctx.globalAlpha = 0.28; dim = true; }
       this.drawFigure(f);
-      if (fading && fading.has(f.name)) ctx.globalAlpha = 1;
+      if ((fading && fading.has(f.name)) || dim) ctx.globalAlpha = 1;
     }
 
     /* 屏幕外区域提示 */
@@ -784,8 +793,38 @@ const View = {
     ctx.stroke();
   },
 
-  drawRuler(wx, wy, ww, wh) {
+  /* 客户端自带 HUD 遮挡区: 顶部血条/弹量、底部机器人信息条。
+   * 0x0301 画到这里会被官方客户端自己的元素盖住，所以默认压暗提示。 */
+  drawSafeArea(wx, wy, ww, wh) {
+    if (Model.s.project.safeArea === false) return;
     const ctx = this.ctx;
+    const yMin = L.safeYMin, yMax = L.safeYMax;
+    const [, syTop] = this.toScreen(0, L.screenH);      // 上边缘
+    const [, syBot] = this.toScreen(0, 0);              // 下边缘
+    const [, syHi] = this.toScreen(0, yMax);            // 安全区上沿
+    const [, syLo] = this.toScreen(0, yMin);            // 安全区下沿
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,90,54,0.055)';
+    ctx.fillRect(wx, syTop, ww, syHi - syTop);
+    ctx.fillRect(wx, syLo, ww, syBot - syLo);
+    ctx.strokeStyle = 'rgba(255,90,54,0.28)';
+    ctx.setLineDash([4, 5]);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(wx, syHi + 0.5); ctx.lineTo(wx + ww, syHi + 0.5);
+    ctx.moveTo(wx, syLo + 0.5); ctx.lineTo(wx + ww, syLo + 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (this.zoom > 0.45) {
+      ctx.fillStyle = 'rgba(255,90,54,0.55)';
+      ctx.font = '10px "JetBrains Mono", Consolas, monospace';
+      ctx.fillText('客户端 HUD 遮挡区', wx + 6, syTop + 12);
+      ctx.fillText('客户端 HUD 遮挡区', wx + 6, syBot - 5);
+    }
+    ctx.restore();
+  },
+
+  drawRuler(wx, wy, ww, wh) {    const ctx = this.ctx;
     ctx.font = '10px "JetBrains Mono", Consolas, monospace';
     ctx.fillStyle = '#64798F';
     ctx.strokeStyle = '#3E4E64';
@@ -856,16 +895,12 @@ const View = {
       }
       case 'text': case 'int': case 'float': {
         const [cx, cy] = toScreen(f.x, f.y);
-        const size = Math.max(6, (f.fontSize || 20) * k);
-        ctx.font = `${size}px "IBM Plex Sans", "Segoe UI", "Microsoft YaHei", sans-serif`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'alphabetic';
-        const label = this.textOf(f);
-        if (f.cell && /^[\x20-\x7e]*$/.test(label)) {
-          for (let i = 0; i < label.length; i++) ctx.fillText(label[i], cx + i * size, cy);
-        } else {
-          ctx.fillText(label, cx, cy);
-        }
+        const fs = Math.max(1, f.fontSize || 20);
+        if (fs * k < 2) break;
+        ctx.save();
+        ctx.strokeStyle = ctx.fillStyle;          /* 客户端是描边字，颜色走 stroke */
+        RMU.drawTextCells(ctx, this.textOf(f), cx, cy, fs, k);
+        ctx.restore();
         break;
       }
     }
@@ -874,6 +909,52 @@ const View = {
   drawEditorOverlays() {
     const ctx = this.ctx, k = this.zoom;
     const d = this.dragging;
+    /* 客户端一致性风险: 导入诊断命中的图元打红色 ! 角标 */
+    const issues = (Model.s.project && Model.s.project.clientIssues) || [];
+    if (issues.length && k >= 0.4) {
+      const risky = new Map();
+      for (const it of issues) {
+        if (!it.name) continue;
+        if (it.level === 'warn' || !risky.has(it.name)) risky.set(it.name, it.level);
+      }
+      if (risky.size) {
+        ctx.save();
+        ctx.font = '600 9px "JetBrains Mono", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (const f of Model.curFigs()) {
+          if (!risky.has(f.name)) continue;
+          const b = this.figBounds(f);
+          if (!b) continue;
+          const [sx, sy] = this.toScreen(b.x1, b.y1);
+          const warn = risky.get(f.name) === 'warn';
+          ctx.fillStyle = warn ? '#FF4D4F' : '#F0B429';
+          ctx.beginPath(); ctx.arc(sx + 6, sy - 6, 6, 0, TAU); ctx.fill();
+          ctx.fillStyle = '#0A101B';
+          ctx.fillText('!', sx + 6, sy - 5.5);
+        }
+        ctx.restore();
+      }
+    }
+    /* 「静/动」角色视图: 静态压暗, 动态打 D 标 */
+    if (k >= 0.4 && this.roleView) {
+      ctx.save();
+      ctx.font = '600 9px "JetBrains Mono", Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      for (const f of Model.curFigs()) {
+        if (f.name === this.inlineEditName) continue;
+        if (RMU.figureRole(f) !== 'dynamic') continue;
+        const b = this.figBounds(f);
+        if (!b) continue;
+        const [sx, sy] = this.toScreen(b.x0, b.y1);
+        ctx.fillStyle = 'rgba(255,166,8,0.95)';
+        ctx.fillRect(sx - 2, sy - 12, 11, 11);
+        ctx.fillStyle = '#0A101B';
+        ctx.fillText('D', sx, sy - 3);
+      }
+      ctx.restore();
+    }
     /* 吸附对齐辅助线 */
     if (this.guides.length) {
       const [wx, wy] = this.toScreen(0, L.screenH);
@@ -992,9 +1073,9 @@ const View = {
       case 'ellipse': case 'arc': return { x0: f.x - f.rx, x1: f.x + f.rx, y0: f.y - f.ry, y1: f.y + f.ry };
       case 'text': case 'int': case 'float': {
         const label = this.textOf(f);
-        const cell = f.cell && /^[\x20-\x7e]*$/.test(label);
-        const w = (f.fontSize || 20) * (cell ? 1 : 0.62) * label.length;
-        return { x0: f.x, x1: f.x + w, y0: f.y - (f.fontSize || 20) * 0.3, y1: f.y + (f.fontSize || 20) };
+        const fs = f.fontSize || 20;
+        /* 客户端锚点是文字框上沿（屏幕坐标），框向协议 -y 方向延伸一个字号 */
+        return { x0: f.x, x1: f.x + RMU.textWidth(label, fs), y0: f.y - fs, y1: f.y };
       }
     }
     return null;

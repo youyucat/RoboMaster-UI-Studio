@@ -81,6 +81,7 @@ function fieldBits(f) {
       break;
     case 'float':
       a = clamp(f.fontSize, 0, L.fontSizeMax);
+      /* details_b 对浮点无意义（官方表 2-24），保持 0 */
       [c, d, e] = valueParts(f, true);
       break;
     case 'int':
@@ -89,8 +90,7 @@ function fieldBits(f) {
       break;
     case 'text':
       a = clamp(f.fontSize, 0, L.fontSizeMax);
-      b = RMU.textBytes(f.text).length;
-      width = Math.floor(a / 10);
+      b = RMU.textBytes(RMU.textPayload(f)).length;
       break;
   }
   return {
@@ -104,11 +104,11 @@ function fieldBits(f) {
   };
 }
 
-/* 混合模式: 数字默认动态; 文字/图形只有在属性面板启用动态绑定时才动态 */
+/* 混合模式: 只有「运行期会变」的图元才进 update；
+ * 静态标签/准线/边框只发一次 ADD。角色由 RMU.figureRole 统一裁决。 */
 function isRuntimeDynamic(f) {
   if (!f) return false;
-  if (f.type === 'int' || f.type === 'float') return true;
-  return !!(f.dyn && f.dyn.enabled);
+  return RMU.figureRole(f) === 'dynamic';
 }
 
 function modeLabel(mode) {
@@ -164,7 +164,7 @@ function validateProject(project, mode) {
         addDiag(diags, 'error', `未知图形类型: "${f.type}"`, where + ` / ${nm}`);
       }
       if (f.type === 'text') {
-        const bytes = RMU.textBytes(f.text);
+        const bytes = RMU.textBytes(RMU.textPayload(f));
         if (String(f.text || '').length > L.textMax || bytes.length > L.textMax) {
           addDiag(diags, 'error', `字符内容超过 ${L.textMax} 字节`, where + ` / ${nm}`);
         }
@@ -206,7 +206,7 @@ function buildFrames(project) {
       const isText = f.type === 'text';
       const suffix = NAME_SUFFIX.test(String(f.name || '')) ? String(f.name) : ('obj' + i);
       const varName = 'rm_ui_' + key + '_' + suffix;
-      const bytes = RMU.textBytes(f.text);
+      const bytes = RMU.textBytes(RMU.textPayload(f));
       return { f, i, isText, varName, textBytes: bytes };
     });
     const figures = objs.filter(o => !o.isText);

@@ -52,11 +52,25 @@ RMU.LIMITS = {
   fontSizeMax: 511,     // 字号 9 位
   textMax: 30,          // 字符串最长 30 字节
   layerMax: 9,          // 图层 0~9
-  perLayer: 7,          // 每层建议 ≤7 图形(名称唯一)
   perPacket: 7,         // 单包最多 7 图形
   packetBytes: 112,     // 0x0301 内容区上限
   fps: 30,              // 上行频率上限
   bytesPerSec: 3720,    // 1000ms 字节预算(雷达/哨兵 5120)
+  safeYMin: 150,        // 客户端自带 HUD 遮挡区下沿(底部 ~150px)
+  safeYMax: 940,        // 客户端自带 HUD 遮挡区上沿(顶部 ~140px)
+};
+
+/* 浮点显示精度：**仅设计器预览用**。官方协议里 details_b 对浮点是 "No effect"，
+ * 客户端固定按「32 位值 ÷ 1000」显示，不受这个字段影响。 */
+RMU.DEFAULT_DECIMALS = 2;
+
+/* 客户端字符步进 = 字号 × CELL_RATIO。
+ * 2026-12-02 用 CR-Infantry 真实客户端截图标定：AUTO AIM/FRIC/FEED/SPIN 四个样本
+ * 步进 0.98~1.00 × 字号 → 默认 1.0；字形只占 0.65×字号宽、0.64×字号高（见 font.js）。
+ * 固件仿真面板里仍可微调。 */
+RMU.CELL_RATIO = 1;
+RMU.textWidth = function (text, fontSize) {
+  return String(text == null ? '' : text).length * (fontSize || 20) * RMU.CELL_RATIO;
 };
 
 /* 2027 机器人兵种编号(通信协议 V1.0.0 附录二)。2 为保留位; 10/11 是基地/前哨, 不是机器人兵种。
@@ -207,6 +221,9 @@ RMU.encodeFigure = function(f, operate = 1) {
       d = clamp(f.rx, 0, RMU.LIMITS.coordMax); e = clamp(f.ry, 0, RMU.LIMITS.coordMax); break;
     case 'float': {
       a = clamp(f.fontSize, 0, RMU.LIMITS.fontSizeMax);
+      /* 官方协议表 2-24：浮点的 details_b 为 "No effect"（不影响显示）。
+       * 客户端显示 = 32 位值 ÷ 1000，小数位由客户端自己决定。
+       * 所以这里不写 b；模型里的 decimals 只是设计器的显示精度。 */
       const n = Math.round(Number(f.value || 0) * 1000) | 0;
       c = n & 0x3ff; d = (n >> 10) & 0x7ff; e = (n >> 21) & 0x7ff;
       break;
@@ -219,8 +236,7 @@ RMU.encodeFigure = function(f, operate = 1) {
     }
     case 'text':
       a = clamp(f.fontSize, 0, RMU.LIMITS.fontSizeMax);
-      b = clamp(RMU.textBytes(f.text).length, 0, RMU.LIMITS.textMax);
-      width = Math.floor(clamp(f.fontSize, 0, RMU.LIMITS.fontSizeMax) / 10);
+      b = clamp(RMU.textBytes(RMU.textPayload(f)).length, 0, RMU.LIMITS.textMax);
       break;
   }
 
@@ -273,8 +289,8 @@ RMU.buildFigurePayload = function(figBytesList) {
 
 RMU.buildStringPayload = function(fig) {
   const payload = new Uint8Array(45);
-  payload.set(RMU.encodeFigure(fig, 1), 0);
-  const chars = RMU.textBytes(fig.text);
+  payload.set(RMU.encodeFigure(fig, fig._op || 1), 0);
+  const chars = RMU.textBytes(RMU.textPayload(fig));
   for (let i = 0; i < chars.length; i++) payload[15 + i] = chars[i];
   return { contentId: 0x0110, payload };
 };
@@ -324,7 +340,8 @@ RMU.frameToPackets = function(figures, robotId) {
       flush();
       packs.push(RMU.buildStringPayload(f));
     } else {
-      group.push(RMU.encodeFigure(f, 1));
+      /* f._op 允许调用方指定 1=ADD / 2=CHANGE / 3=DELETE（固件仿真用） */
+      group.push(RMU.encodeFigure(f, f._op || 1));
       if (group.length === 7) flush();
     }
   }
@@ -379,11 +396,12 @@ RMU.validateFigure = function(f) {
   } else if (f.type === 'ellipse' || f.type === 'arc') {
     bx0 = f.x - f.rx; bx1 = f.x + f.rx; by0 = f.y - f.ry; by1 = f.y + f.ry;
   } else if (f.type === 'text' || f.type === 'int' || f.type === 'float') {
-    const label = f.type === 'text' ? String(f.text || '') : String(f.value == null ? 0 : f.value);
-    const cell = f.cell && /^[ -~]*$/.test(label);
+    const label = RMU.figureText ? RMU.figureText(f) : (f.type === 'text' ? String(f.text || '') : String(f.value == null ? 0 : f.value));
     const fs = f.fontSize || 20;
-    bx0 = f.x; bx1 = f.x + fs * (cell ? 1 : 0.62) * Math.max(1, label.length);
-    by0 = f.y - fs * 0.3; by1 = f.y + fs;
+    /* 客户端是等宽字格:宽 = 字符数 × 字号, 高 = 字号, 从 (x,y) 向右上铺 */
+    /* 客户端锚点 = 文字框上沿（屏幕坐标），框向协议 -y 延伸一个字号 */
+    bx0 = f.x; bx1 = f.x + RMU.textWidth(label, fs);
+    by0 = f.y - fs; by1 = f.y;
   }
   if (bx0 < 0 || bx1 > L.screenW || by0 < 0 || by1 > L.screenH) {
     items.push({ level:'warn', name:f.name, msg:`图形包围盒 ${Math.round(bx0)},${Math.round(by0)} ~ ${Math.round(bx1)},${Math.round(by1)} 超出可见区域 1920×1080，实机会被裁切或压到其他 UI` });
@@ -391,7 +409,7 @@ RMU.validateFigure = function(f) {
   if (f.type === 'text' || f.type === 'int' || f.type === 'float') {
     if (f.fontSize > L.fontSizeMax) items.push({ level:'error', name:f.name, msg:`字号 ${f.fontSize} > ${L.fontSizeMax}` });
     if (f.type === 'text') {
-      const n = RMU.textBytes(f.text).length;
+      const n = RMU.textBytes(RMU.textPayload(f)).length;
       if ((f.text || '').length > L.textMax || n >= RMU.LIMITS.textMax && (f.text||'').length > n)
         items.push({ level:'error', name:f.name, msg:`字符内容超过 ${L.textMax} 字节(非 ASCII 按替换计)` });
       for (const ch of String(f.text || '')) {
@@ -403,22 +421,52 @@ RMU.validateFigure = function(f) {
   return items;
 };
 
+/* 字符图元的实际发送内容：定宽(padTo)时补空格。
+ * 客户端用 CHANGE 覆盖时不会擦掉旧字符，所以动态行必须等长——真实固件就是这么做的
+ * (RC: referee_ui_status_text() 统一补到 18 字符)。 */
+RMU.textPayload = function(f) {
+  const s = String((f && f.text) || '');
+  const n = Number(f && f.padTo);
+  return (n > 0 && s.length < n) ? s + ' '.repeat(n - s.length) : s;
+};
+
+/* 统一取图形显示文本(画布 / 校验 / 导出 / 缩略图共用) */
+RMU.figureText = function(f) {
+  if (!f) return '';
+  if (f.type === 'text') return RMU.textPayload(f);
+  if (f.type === 'int') return String(Math.round(Number(f.value) || 0));
+  if (f.type === 'float') {
+    const dec = f.decimals === undefined ? RMU.DEFAULT_DECIMALS : f.decimals;
+    return Number(f.value || 0).toFixed(Math.max(0, Math.min(3, dec | 0)));
+  }
+  return '';
+};
+
 RMU.validateFrame = function(figures) {
   const items = [];
   const names = {};
-  const layerCount = {};
   for (const f of figures) {
     items.push(...RMU.validateFigure(f));
     if (names[f.name]) items.push({ level:'error', name:f.name, msg:`图形名 "${f.name}" 在同帧内重复` });
     names[f.name] = true;
-    layerCount[f.layer] = (layerCount[f.layer] || 0) + 1;
   }
-  for (const layer of Object.keys(layerCount)) {
-    if (layerCount[layer] > RMU.LIMITS.perLayer)
-      items.push({ level:'warn', name:null, layer:Number(layer), msg:`图层 ${layer} 有 ${layerCount[layer]} 个图形(建议 ≤7, 名称唯一)` });
+  /* 协议只限制「单包 ≤7 图」，不限每层数量；图层只有 0~9 的范围限制。 */
+  const graphicCount = figures.filter(f => f.type !== 'text').length;
+  const packets = Math.ceil(graphicCount / 7) + figures.filter(f => f.type === 'text').length;
+  if (packets > 1)
+    items.push({ level:'info', name:null, msg:`本帧 ${figures.length} 个图形(${graphicCount} 图元 + ${figures.length - graphicCount} 字符) → ${packets} 包，每包 ≤7 图 / ≤127B` });
+
+  /* 动态字符必须等长：客户端 CHANGE 只覆盖新串长度，短串会残留旧字符 */
+  const dynTexts = figures.filter(f => f.type === 'text' && RMU.figureRole(f) === 'dynamic');
+  if (dynTexts.length) {
+    const lens = new Set(dynTexts.map(f => RMU.textPayload(f).length));
+    if (lens.size > 1) {
+      items.push({ level:'warn', name:null, msg:`动态字符长度不一致(${[...lens].sort((a,b)=>a-b).join(' / ')} 字符)，CHANGE 覆盖会残留旧字符；建议统一补齐到同一宽度` });
+    }
+    const short = dynTexts.filter(f => !(f.padTo > 0) && RMU.textPayload(f).length < 8);
+    if (short.length === dynTexts.length && dynTexts.length > 1)
+      items.push({ level:'info', name:null, msg:'所有动态字符都没设「定宽」，切换文本时长度一变就会残留；可在属性面板设 定宽(字符)' });
   }
-  if (figures.length > RMU.LIMITS.perPacket && figures.filter(f=>f.type!=='text').length > 7)
-    items.push({ level:'warn', name:null, msg:`本帧 ${figures.length} 个图形将自动拆为多包发送(每包 ≤7)` });
   return items;
 };
 
@@ -605,9 +653,9 @@ RMU.fromRmuiObject = function(o) {
   if (t === 'UiRound')   return { ...base, type:'round', x:o.x|0, y:o.y|0, r:o.r|0 };
   if (t === 'UiEllipse') return { ...base, type:'ellipse', x:o.x|0, y:o.y|0, rx:o.rx|0, ry:o.ry|0 };
   if (t === 'UiArc')     return { ...base, type:'arc', x:o.x|0, y:o.y|0, rx:o.rx|0, ry:o.ry|0, a0:o.startAngle|0, a1:o.endAngle|0 };
-  if (t === 'UiFloat')   return { ...base, type:'float', x:o.x|0, y:o.y|0, fontSize:o.fontSize|0, value:Number(o.float||0), width:Math.floor((o.fontSize||20)/10) };
-  if (t === 'UiNumber')  return { ...base, type:'int', x:o.x|0, y:o.y|0, fontSize:o.fontSize|0, value:Number(o.number||0), width:Math.floor((o.fontSize||20)/10) };
-  if (t === 'UiText')    return { ...base, type:'text', x:o.x|0, y:o.y|0, fontSize:o.fontSize|0, text:String(o.text||''), width:Math.floor((o.fontSize||20)/10) };
+  if (t === 'UiFloat')   return { ...base, type:'float', x:o.x|0, y:o.y|0, fontSize:o.fontSize|0, value:Number(o.float||0), decimals:RMU.DEFAULT_DECIMALS, width:o.lineWidth||2 };
+  if (t === 'UiNumber')  return { ...base, type:'int', x:o.x|0, y:o.y|0, fontSize:o.fontSize|0, value:Number(o.number||0), width:o.lineWidth||2 };
+  if (t === 'UiText')    return { ...base, type:'text', x:o.x|0, y:o.y|0, fontSize:o.fontSize|0, text:String(o.text||''), width:o.lineWidth||2 };
   return null;
 };
 
@@ -621,13 +669,38 @@ RMU.emptyProject = function() {
     robotSeason: 2027,
     components: [], /* 工程内组件库: 分享/导入的组件随工程保存 */
     scenarios: [], /* C 状态场景预设 */
-    bg: { enabled: true, opacity: 0.45, custom: null }, /* 客户端画面背景 */
+    /* 客户端画面背景: 默认关闭, 需要对齐时手动开, 避免压暗画布 */
+    bg: { enabled: false, opacity: 0.25, custom: null },
     meta: { teamName: '', source: '', note: '' }, /* 战队/来源署名, 写入 json/rmui/C 注释 */
   };
 };
 RMU.DEFAULT_BG = 'assets/client-bg.png';
 
-/* 图形名自动分配: A01..Z99, 跳过已占用 */
+/* ---------- 静态 / 动态 语义 ----------
+ * 真实固件的做法（JIT-RM-RC / JIT-RM 1029 一致）：
+ *   静态: init 里发一次 ADD，之后永不更新。典型 = 标签文字、准线、边框、刻度。
+ *   动态: init 里先 ADD 建立图元，运行期用 CHANGE 按名字改。典型 = 数值、状态文本、进度条填充。
+ * 关键约束：CHANGE 不会替客户端擦除旧内容 —— 字符串变短会残留旧字符，
+ * 所以动态文本必须定宽（补空格）。协议本身没有颜色更新语义，换色只能删层重画。
+ */
+RMU.ROLES = { static: 'static', dynamic: 'dynamic' };
+RMU.ROLE_LABEL = { static: '静态', dynamic: '动态' };
+
+/** 取图形角色；未显式标注时按语义推断 */
+RMU.figureRole = function(f) {
+  if (!f) return 'static';
+  if (f.role === 'dynamic' || f.role === 'static') return f.role;
+  if (f.type === 'int' || f.type === 'float') return 'dynamic';
+  if (f.dyn && f.dyn.enabled) return 'dynamic';
+  return 'static';
+};
+
+/** 运行期会变的文本(动态字符/数字) */
+RMU.isDynamicText = function(f) {
+  return !!f && (f.type === 'int' || f.type === 'float' || (f.type === 'text' && RMU.figureRole(f) === 'dynamic'));
+};
+
+/** 协议名自动分配: A01..Z99, 跳过已占用 */
 RMU.nextName = function(figures) {
   const used = new Set(figures.map(f => f.name));
   for (let c1 = 65; c1 <= 90; c1++)
