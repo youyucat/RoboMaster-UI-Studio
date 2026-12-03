@@ -14,7 +14,7 @@
  *  - 弧线角度: 0° 在 12 点钟方向, 顺时针, 9 位 0~359
  *  - 浮点 = 32 位整数 ÷ 1000 (3 位小数); 字符 ≤30 字节 ASCII
  *  - client_id = robot_id + 0x0100
- *  - CRC8: 多项式 0x31, 初值 0xFF (查表); CRC16: IBM/ARC 反射 0xA001, 初值 0xFFFF
+ *  - CRC8: 多项式 0x31, 初值 0xFF (查表); CRC16: 反射多项式 0x8408, 初值 0xFFFF
  * ============================================================ */
 'use strict';
 const RMU = window.RMU = window.RMU || {};
@@ -39,6 +39,7 @@ RMU.COLOR_INDEX = {}; RMU.COLORS.forEach((c,i)=>RMU.COLOR_INDEX[c.key]=i);
 RMU.COLOR_RGB = {}; RMU.COLORS.forEach(c=>RMU.COLOR_RGB[c.key]=c.rgb);
 /* main 是己方色: 协议只发枚举 0, 实际红/蓝由客户端决定; 设计器用固定色示意 */
 RMU.MAIN_RGB = '#FF4546';
+RMU.BLUE_MAIN_RGB = '#2FA8DF';
 
 RMU.OPERATES = [null, 'add', 'update', 'remove'];
 
@@ -221,7 +222,7 @@ RMU.encodeFigure = function(f, operate = 1) {
       d = clamp(f.rx, 0, RMU.LIMITS.coordMax); e = clamp(f.ry, 0, RMU.LIMITS.coordMax); break;
     case 'float': {
       a = clamp(f.fontSize, 0, RMU.LIMITS.fontSizeMax);
-      /* 官方协议表 2-24：浮点的 details_b 为 "No effect"（不影响显示）。
+      /* 2027 协议表 1-28：浮点的 details_b 为“无作用”（不影响显示）。
        * 客户端显示 = 32 位值 ÷ 1000，小数位由客户端自己决定。
        * 所以这里不写 b；模型里的 decimals 只是设计器的显示精度。 */
       const n = Math.round(Number(f.value || 0) * 1000) | 0;
@@ -307,10 +308,9 @@ RMU.buildDeletePayload = function(kind, layer) {
  * frame: SOF(1)+len(2)+seq(1)+crc8(1) + cmd(2) + content_id(2)+sender(2)+receiver(2) + payload + crc16(2)
  * data_length = 6 + payload 长度 (content_id+sender+receiver+payload, 不含 cmd_id 与 CRC16)
  */
-RMU.buildFrame = function(pack, robotId, seq) {
+RMU.buildFrame = function(pack, robotId, seq, clientId = robotId + 0x0100) {
   const dataLen = 6 + pack.payload.length;
   const frame = new Uint8Array(9 + dataLen); // header 5 + cmd 2 + data + crc16 2
-  const clientId = robotId + 0x0100;
   frame[0] = 0xA5;
   frame[1] = dataLen & 0xff; frame[2] = (dataLen >> 8) & 0xff;
   frame[3] = seq & 0xff;
@@ -333,9 +333,12 @@ RMU.frameToPackets = function(figures, robotId) {
   const packs = [];
   let group = [];
   const flush = () => {
-    if (group.length) { packs.push(RMU.buildFigurePayload(group)); group = []; }
+    while (group.length) {
+      const count = group.length >= 7 ? 7 : group.length >= 5 ? 5 : group.length >= 2 ? 2 : 1;
+      packs.push(RMU.buildFigurePayload(group.splice(0, count)));
+    }
   };
-  for (const f of figures) {
+  for (const f of RMU.projectFigures ? RMU.projectFigures(figures) : figures) {
     if (f.type === 'text') {
       flush();
       packs.push(RMU.buildStringPayload(f));
@@ -443,12 +446,14 @@ RMU.figureText = function(f) {
 };
 
 RMU.validateFrame = function(figures) {
-  const items = [];
-  const names = {};
+  const projection = RMU.projectGeometry ? RMU.projectGeometry(figures) : { figures, issues: [] };
+  figures = projection.figures;
+  const items = [...projection.issues];
+  const names = new Set();
   for (const f of figures) {
     items.push(...RMU.validateFigure(f));
-    if (names[f.name]) items.push({ level:'error', name:f.name, msg:`图形名 "${f.name}" 在同帧内重复` });
-    names[f.name] = true;
+    if (names.has(f.name)) items.push({ level:'error', name:f.name, msg:`图形名 "${f.name}" 在同帧内重复` });
+    names.add(f.name);
   }
   /* 协议只限制「单包 ≤7 图」，不限每层数量；图层只有 0~9 的范围限制。 */
   const graphicCount = figures.filter(f => f.type !== 'text').length;
@@ -492,20 +497,60 @@ RMU.exportBin = function(project) {
  * 注意: 南航的 3 字节 figure_name 是它自己的寻址方案;
  * 本工具优先保留原始 name 到 label, 协议名另生成唯一 3 字节。
  */
+function rmuiIdentifiers(names, fallback, {
+  key = name => name,
+  reserved = [],
+  valid = name => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name),
+} = {}) {
+  const used = new Set(reserved);
+  const exact = names.map((name, index) => {
+    const id = key(name, index);
+    if (!valid(name) || used.has(id)) return null;
+    used.add(id);
+    return name;
+  });
+  return exact.map((name, index) => {
+    if (name !== null) return name;
+    let base = names[index].trim().replace(/[^A-Za-z0-9_]+/g, '_');
+    if (!/[A-Za-z0-9]/.test(base)) base = fallback;
+    else if (/^\d/.test(base)) base = fallback + '_' + base;
+    let candidate = base;
+    for (let suffix = 2; used.has(key(candidate, index)); suffix++) candidate = base + '_' + suffix;
+    used.add(key(candidate, index));
+    return candidate;
+  });
+}
+
 RMU.exportRmui = function(project) {
-  const data = {};
-  for (const fname of Object.keys(project.frames)) {
-    const objs = {};
-    let idc = 1;
-    for (const f of project.frames[fname]) {
+  const frames = Object.keys(project.frames);
+  /* ui_interface.* 和 ui_types.h 已被生成器占用。Windows 文件名不区分大小写。 */
+  const frameIds = rmuiIdentifiers(frames, 'Frame', { key: name => name.toLowerCase(), reserved: ['interface', 'types'] });
+  const studioNames = [];
+  const data = Object.fromEntries(frames.map((fname, frameIndex) => {
+    const frameId = frameIds[frameIndex];
+    const orig = project.frames[fname];
+    const figures = (RMU.projectFigures ? RMU.projectFigures(orig) : orig).filter(f => RMU.FIG_TYPES.includes(f.type));
+    const names = figures.map(f => String(f.label || '').trim() ? String(f.label) : String(f.name || ''));
+    const groups = figures.map(f => String(f.group || '').trim() ? String(f.group) : 'Ungroup');
+    const uniqueGroups = [...new Set(groups)];
+    const groupIds = rmuiIdentifiers(uniqueGroups, 'Group');
+    const groupMap = new Map(uniqueGroups.map((group, i) => [group, groupIds[i]]));
+    /* 生成器用 group_name 拼接 C 符号，分组中的下划线也可能造成重名。 */
+    const nameIds = rmuiIdentifiers(names, 'Object', { key: (name, i) => groupMap.get(groups[i]) + '_' + name });
+    const objectKeys = rmuiIdentifiers(figures.map(f => String(f.name || '')), 'Object', { valid: Boolean });
+    const originalObjects = [];
+    const objs = figures.map((f, i) => {
       let colorKey = f.color;
       if (colorKey && colorKey[0] === '#') {
         const [r, g, b] = RMU.hexToRgb(colorKey);
         colorKey = RMU.nearestProtoColor(r, g, b);
       }
-      const name = (f.label && String(f.label).trim()) ? String(f.label) : f.name;
-      const group = (f.group && String(f.group).trim()) ? String(f.group) : 'Ungroup';
-      const base = { id: idc++, name, layer: f.layer, group, color: colorKey };
+      const name = nameIds[i], group = groupMap.get(groups[i]), objectKey = objectKeys[i];
+      const original = {};
+      if (names[i] !== name) original.label = names[i];
+      if (groups[i] !== group) original.group = groups[i];
+      if (Object.keys(original).length) originalObjects.push([objectKey, original]);
+      const base = { id: i + 1, name, layer: f.layer, group, color: colorKey };
       let o;
       switch (f.type) {
         case 'line':   o = { ...base, type:'UiLine',   x:f.x, y:f.y, x2:f.x2, y2:f.y2, lineWidth:f.width }; break;
@@ -520,19 +565,27 @@ RMU.exportRmui = function(project) {
         case 'float':  o = { ...base, type:'UiFloat',  x:f.x, y:f.y, fontSize:f.fontSize, float:f.value }; break;
         case 'int':    o = { ...base, type:'UiNumber', x:f.x, y:f.y, fontSize:f.fontSize, number:f.value }; break;
         case 'text':   o = { ...base, type:'UiText',   x:f.x, y:f.y, fontSize:f.fontSize, text:f.text }; break;
-        default: continue;
       }
-      objs[f.name] = o;
+      return [objectKey, o];
+    });
+    if (fname !== frameId || originalObjects.length) {
+      const original = {};
+      if (fname !== frameId) original.frame = fname;
+      if (originalObjects.length) original.objects = Object.fromEntries(originalObjects);
+      studioNames.push([frameId, original]);
     }
-    data[fname] = objs;
-  }
+    return [frameId, Object.fromEntries(objs)];
+  }));
   const meta = project.meta ? {
     teamName: String(project.meta.teamName || '').trim().slice(0, 60),
     source: String(project.meta.source || '').trim().slice(0, 160),
     note: String(project.meta.note || '').trim().slice(0, 240),
   } : null;
-  const out = { version: 2, data, selected: project.cur || 'default' };
+  const selected = frameIds[frames.indexOf(project.cur)] || frameIds[0] || 'default';
+  const out = { version: 2, data, selected };
   if (meta && (meta.teamName || meta.source || meta.note)) out.meta = meta;
+  /* 上游只读取 data。Studio 用这份可选映射恢复编辑名。 */
+  if (studioNames.length) out.studioNames = Object.fromEntries(studioNames);
   return out;
 };
 
@@ -582,49 +635,67 @@ function rmuiPlaceholder(fig, idx) {
   }
 }
 
-function rmuiImportFrame(objs) {
+function rmuiImportFrame(objs, originalObjects) {
   const out = [], used = new Set();
   let placeholders = 0, renamed = 0;
   for (const key of Object.keys(objs || {})) {
     const o = objs[key];
     const fig = RMU.fromRmuiObject(o);
     if (!fig) continue;
-    const rawLabel = String(o.name || '').trim();
+    const original = originalObjects && Object.hasOwn(originalObjects, key) ? originalObjects[key] : null;
+    const wireName = String(o.name || '').trim();
+    const rawLabel = typeof original?.label === 'string' ? original.label : wireName;
     fig.label = rawLabel || fig.name;
-    const proto = rmuiUniqueName(rawLabel || fig.name, used);
+    const proto = rmuiUniqueName(wireName || fig.name, used);
     if (proto !== String(o.name || '').slice(0, 3)) renamed++;
     fig.name = proto;
-    fig.group = String(o.group || 'Ungroup');
+    fig.group = typeof original?.group === 'string' ? original.group : String(o.group || 'Ungroup');
     if (!rmuiGeomComplete(o)) { rmuiPlaceholder(fig, placeholders); placeholders++; }
     out.push(fig);
   }
   return { figs: out, placeholders, renamed };
 }
 
+RMU.isRmuiFile = function(fileObj, filename) {
+  if (!fileObj || typeof fileObj !== 'object' || Array.isArray(fileObj) || fileObj.frames) return false;
+  if (fileObj.version === 2 && fileObj.data && typeof fileObj.data === 'object' && !Array.isArray(fileObj.data)) return true;
+  return /\.rmui$/i.test(filename) && Object.values(fileObj).some(o => RMU.fromRmuiObject(o) !== null);
+};
+
 RMU.importRmui = function(fileObj) {
   const project = RMU.emptyProject();
   if (!fileObj || typeof fileObj !== 'object') return project;
   let total = 0, placeholders = 0, renamed = 0;
-  const addFrame = (name, objs) => {
-    const r = rmuiImportFrame(objs);
-    project.frames[name] = r.figs;
+  const frames = [];
+  const addFrame = (name, objs, originalObjects) => {
+    const r = rmuiImportFrame(objs, originalObjects);
+    frames.push([name, r.figs]);
     total += r.figs.length;
     placeholders += r.placeholders;
     renamed += r.renamed;
   };
   if (fileObj.version === 2 && fileObj.data) {
-    for (const fname of Object.keys(fileObj.data)) addFrame(fname, fileObj.data[fname] || {});
-    project.cur = fileObj.selected && project.frames[fileObj.selected] ? fileObj.selected : Object.keys(project.frames)[0] || 'default';
-  } else {
-    const flat = {};
-    for (const key of Object.keys(fileObj)) {
-      if (['version','selected','data','meta','teamName','source','note'].includes(key)) continue;
-      flat[key] = fileObj[key];
+    const sceneIds = Object.keys(fileObj.data);
+    const wireNames = new Set(sceneIds);
+    const restored = new Set();
+    const originalNames = fileObj.studioNames;
+    let selected;
+    for (const fname of sceneIds) {
+      const original = originalNames && Object.hasOwn(originalNames, fname) ? originalNames[fname] : null;
+      const label = original?.frame;
+      const name = typeof label === 'string' && !wireNames.has(label) && !restored.has(label) ? label : fname;
+      restored.add(name);
+      addFrame(name, fileObj.data[fname], original?.objects);
+      if (fileObj.selected === fname) selected = name;
     }
+    project.cur = selected ?? frames[0]?.[0] ?? 'default';
+  } else {
+    const flat = Object.fromEntries(Object.entries(fileObj).filter(([key]) =>
+      !['version','selected','data','meta','teamName','source','note','studioNames'].includes(key)));
     addFrame('default', flat);
     project.cur = 'default';
   }
-  if (!Object.keys(project.frames).length) project.frames['default'] = [];
+  if (frames.length) project.frames = Object.fromEntries(frames);
   const rawMeta = (fileObj.meta && typeof fileObj.meta === 'object') ? fileObj.meta : {};
   project.meta = {
     teamName: String(rawMeta.teamName || fileObj.teamName || '').trim().slice(0, 60),

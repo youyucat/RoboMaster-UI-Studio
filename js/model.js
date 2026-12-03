@@ -84,7 +84,7 @@ const Model = {
       window.dispatchEvent(new CustomEvent('rmu:saved', { detail: { ok: false, error: e } }));
     }
   },
-  /* 载入数据规范化: 钳制到协议字段范围(编码时同样会钳制) */
+  /* 规范化载入数据，协议范围由导出时的投影结果决定。 */
   _normalizeProject(p) {
     const lim = RMU.LIMITS;
     const cl = (v, max) => Math.max(0, Math.min(max, Math.round(Number(v) || 0)));
@@ -139,8 +139,15 @@ const Model = {
     if (!RMU.ROBOT_IDS.some(r => r.id === p.robotId)) p.robotId = 1;
     for (const fn of Object.keys(p.frames)) for (const f of p.frames[fn]) {
       if (RMU.Dynamic && f.dyn) f.dyn = RMU.Dynamic.normalizeDyn(f, p);
-      f.x = cl(f.x, lim.coordMax); f.y = cl(f.y, lim.coordMax);
-      if (f.x2 !== undefined) { f.x2 = cl(f.x2, lim.coordMax); f.y2 = cl(f.y2, lim.coordMax); }
+      /* 仿射图元的本地坐标可以超出协议范围，过早钳制会改变形状。 */
+      const affine = window.RMTransform?.matrixOf(f);
+      const coordinate = v => affine && Number.isFinite(v) ? v : cl(v, lim.coordMax);
+      f.x = coordinate(f.x);
+      f.y = coordinate(f.y);
+      if (f.x2 !== undefined) {
+        f.x2 = coordinate(f.x2);
+        f.y2 = coordinate(f.y2);
+      }
       if (f.type === 'round') f.r = cl(f.r, lim.radiusMax);
       if (f.rx !== undefined) f.rx = cl(f.rx, lim.coordMax);
       if (f.ry !== undefined) f.ry = cl(f.ry, lim.coordMax);
@@ -385,7 +392,8 @@ const Model = {
     this.emit({ changed: true, redraw: true, selection: true });
   },
   removeFigures(names) {
-    const set = new Set(names);
+    const set = new Set(names.filter(name => { const f = this.getFigure(name); return f && !f.locked; }));
+    if (!set.size) return;
     const figs = this.curFigs();
     this.pushHistory();
     this.s.project.frames[this.s.project.cur] = figs.filter(f => !set.has(f.name));
@@ -395,7 +403,7 @@ const Model = {
   clearLayer(layer) {
     const figs = this.curFigs();
     this.pushHistory();
-    this.s.project.frames[this.s.project.cur] = figs.filter(f => f.layer !== layer);
+    this.s.project.frames[this.s.project.cur] = figs.filter(f => f.layer !== layer || f.locked);
     this._pruneSelection();
     this.emit({ changed: true, redraw: true });
   },
@@ -452,68 +460,96 @@ const Model = {
     return true;
   },
 
-  /* 以协议几何烘焙旋转/翻转。任意角旋转可能需要拆图，统一在一步撤销内完成。 */
-  transformSelected(op) {
+  commitFigures(draft, frame = this.cur()) {
+    if (frame !== this.cur() || !draft || !draft.length) return false;
+    const replacements = new Map(draft.map(f => [f.name, f]));
     const figs = this.curFigs();
-    const selected = this.s.selected.map(n => figs.find(f => f.name === n)).filter(Boolean);
-    if (!selected.length || !window.RMTransform) return { ok: false, warnings: [] };
-    const type = op && op.type;
-    const deg = type === 'rotate' ? Number(op.deg) || 0 : 0;
-    if (type === 'rotate' && Math.abs(deg % 360) < 0.001) return { ok: true, warnings: [], count: selected.length, resultCount: selected.length };
-    const box = window.RMTransform.bounds(selected);
-    if (!box) return { ok: false, warnings: [] };
+    const changed = figs.some(f => replacements.has(f.name) && JSON.stringify(f) !== JSON.stringify(replacements.get(f.name)));
+    if (!changed) return false;
+    this.pushHistory();
+    this.s.project.frames[frame] = figs.map(f => replacements.get(f.name) || f);
+    this.scheduleSave();
+    this.emit({ changed: true, redraw: true, structure: true });
+    return true;
+  },
 
-    const extra = [];
-    const nameFor = () => {
-      const nm = RMU.nextName(figs.concat(extra));
-      extra.push({ name: nm });
-      return nm;
-    };
-    const opts = { center: box, nameFor, groupFor: () => this.nextGroupId() };
-    const replacements = new Map();
-    const warnings = new Set();
+  setFigureFlags(names, flags) {
+    const selected = new Set(names);
+    const draft = this.curFigs().filter(f => selected.has(f.name)).map(f => {
+      const copy = { ...f };
+      for (const key of ['hidden', 'locked']) {
+        if (flags[key] === true) copy[key] = true;
+        if (flags[key] === false) delete copy[key];
+      }
+      return copy;
+    });
+    if (!this.commitFigures(draft)) return false;
+    this._pruneSelection();
+    this.emit({ selection: true, redraw: true });
+    return true;
+  },
 
-    if (type === 'rotate') {
-      for (const f of selected) {
-        const r = window.RMTransform.rotate([f], deg, opts);
-        r.warnings.forEach(w => warnings.add(w));
-        replacements.set(f.name, r.figs);
-      }
-    } else if (type === 'flip') {
-      const r = window.RMTransform.flip(selected, op.axis === 'v' ? 'v' : 'h');
-      r.warnings.forEach(w => warnings.add(w));
-      const byName = new Map(r.figs.map(f => [f.name, f]));
-      for (const f of selected) {
-        const one = byName.get(f.name);
-        replacements.set(f.name, one ? [one] : []);
-      }
+  moveInLayer(names, direction) {
+    const targets = new Set(names);
+    const figs = this.curFigs();
+    const order = figs.slice();
+    for (let layer = 0; layer <= RMU.LIMITS.layerMax; layer++) {
+      const slots = [];
+      figs.forEach((f, i) => { if (f.layer === layer) slots.push(i); });
+      const selected = [];
+      const others = [];
+      for (const i of slots) (targets.has(figs[i].name) && !figs[i].locked ? selected : others).push(figs[i]);
+      const result = direction === 'front' ? others.concat(selected) : selected.concat(others);
+      slots.forEach((slot, i) => { order[slot] = result[i]; });
+    }
+    if (figs.every((f, i) => f === order[i])) return false;
+    this.pushHistory();
+    this.s.project.frames[this.cur()] = order;
+    this.scheduleSave();
+    this.emit({ changed: true, redraw: true, structure: true });
+    return true;
+  },
+
+  groupSelected(grouped) {
+    const selected = this.s.selected.map(name => this.getFigure(name)).filter(f => f && !f.locked && !f.hidden);
+    if (selected.length < (grouped ? 2 : 1)) return false;
+    const gid = grouped ? this.nextGroupId() : null;
+    return this.commitFigures(selected.map(f => {
+      const copy = { ...f };
+      if (gid) copy._group = gid;
+      else delete copy._group;
+      return copy;
+    }));
+  },
+
+  transformSelected(op) {
+    const selected = this.s.selected.map(name => this.getFigure(name)).filter(f => f && !f.locked && !f.hidden);
+    const t = window.RMTransform;
+    if (!selected.length || !t) return { ok: false, warnings: [] };
+    let draft;
+    if (op && op.type === 'rotate') {
+      const degrees = Number(op.deg);
+      if (!Number.isFinite(degrees)) return { ok: false, warnings: [] };
+      draft = Math.abs(degrees % 360) < 0.001 ? selected : t.editableRotate(selected, degrees);
+    } else if (op && op.type === 'flip') {
+      draft = t.editableFlip(selected, op.axis === 'v' ? 'v' : 'h');
     } else {
       return { ok: false, warnings: [] };
     }
-
-    this.pushHistory();
-    const next = [];
-    for (const f of figs) {
-      const rep = replacements.get(f.name);
-      if (rep) next.push(...rep);
-      else next.push(f);
-    }
-    this.s.project.frames[this.s.project.cur] = next;
-    this.s.selected = [];
-    for (const f of selected) {
-      const rep = replacements.get(f.name) || [];
-      for (const p of rep) this.s.selected.push(p.name);
-    }
-    this.scheduleSave();
-    this.emit({ changed: true, redraw: true, selection: true, structure: true });
-    return { ok: true, warnings: [...warnings], count: selected.length, resultCount: this.s.selected.length };
+    this.commitFigures(draft);
+    const warnings = selected.some(f => ['text','int','float'].includes(f.type)) ?
+      ['协议文字保持水平，移动文字的定位点。'] : [];
+    return { ok: true, warnings, count: selected.length, resultCount: draft.length };
   },
 
   getFigure(name) { return this.curFigs().find(f => f.name === name); },
 
   /* ---- 选择 ---- */
   select(names, additive) {
-    const list = Array.isArray(names) ? names : [names];
+    const list = (Array.isArray(names) ? names : [names]).filter(name => {
+      const f = this.getFigure(name);
+      return f && !f.locked && !f.hidden;
+    });
     if (additive) {
       for (const n of list) {
         const i = this.s.selected.indexOf(n);
@@ -527,14 +563,17 @@ const Model = {
   addSelection(names) {
     const list = Array.isArray(names) ? names : [names];
     const set = new Set(this.s.selected);
-    for (const n of list) set.add(n);
+    for (const n of list) {
+      const f = this.getFigure(n);
+      if (f && !f.locked && !f.hidden) set.add(n);
+    }
     this.s.selected = [...set];
     this.emit({ selection: true, redraw: true });
   },
   clearSelection() { this.s.selected = []; this.emit({ selection: true, redraw: true }); },
   _pruneSelection() {
     const figs = this.curFigs();
-    const names = new Set(figs.map(f => f.name));
+    const names = new Set(figs.filter(f => !f.hidden && !f.locked).map(f => f.name));
     this.s.selected = this.s.selected.filter(n => names.has(n));
   },
 
@@ -550,12 +589,13 @@ const Model = {
   /* ---- 协议导出视图 ---- */
   protoSummary() {
     const figs = this.curFigs();
-    const packets = RMU.frameToPackets(figs, this.s.project.robotId);
+    const visible = RMU.projectFigures(figs);
+    const packets = RMU.frameToPackets(visible, this.s.project.robotId);
     const bytes = packets.reduce((a, p) => a + 15 + p.payload.length, 0); /* 9B 帧头 + 6B 内容头 + payload */
     const layerCount = {};
-    figs.forEach(f => layerCount[f.layer] = (layerCount[f.layer] || 0) + 1);
+    visible.forEach(f => layerCount[f.layer] = (layerCount[f.layer] || 0) + 1);
     return {
-      figures: figs.length,
+      figures: visible.length,
       packets: packets.length,
       bytes,
       maxLayer: Object.keys(layerCount).length ? Math.max(...Object.keys(layerCount).map(Number)) : -1,

@@ -81,7 +81,7 @@ function fieldBits(f) {
       break;
     case 'float':
       a = clamp(f.fontSize, 0, L.fontSizeMax);
-      /* details_b 对浮点无意义（官方表 2-24），保持 0 */
+      /* details_b 对浮点无意义（2027 协议表 1-28），保持 0 */
       [c, d, e] = valueParts(f, true);
       break;
     case 'int':
@@ -1181,6 +1181,10 @@ function generate(project, opts) {
   }
   if (RMU.Dynamic) RMU.Dynamic.ensure(project);
   const diagnostics = validateProject(project, mode);
+  if (RMU.projectFigures) {
+    project = { ...project, frames: Object.fromEntries(Object.entries(project.frames || {})
+      .map(([name, figures]) => [name, RMU.projectFigures(figures)])) };
+  }
   const frames = buildFrames(project);
   const cm = project.meta || {};
   const cmakeLines = [];

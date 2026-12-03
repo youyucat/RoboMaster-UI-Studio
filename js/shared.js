@@ -42,6 +42,18 @@ function sanitizeFigure(raw) {
   if (raw.group) f.group = text(raw.group, 40);
   if (raw.note) f.note = text(raw.note, 200);
   if (raw._groupKey) f._groupKey = text(raw._groupKey, 24);
+  const transform = window.RMTransform;
+  if (transform?.matrixOf(raw)) f._matrix = raw._matrix.slice();
+  if (transform?.compoundType(raw)) {
+    f._shape = raw._shape;
+    if (raw._shape === 'arrow') {
+      f._shapeAxis = raw._shapeAxis === 'y' ? 'y' : 'x';
+      f._shapeReverse = raw._shapeReverse === true;
+    }
+  }
+  if (raw.role === 'static' || raw.role === 'dynamic') f.role = raw.role;
+  if (raw.type === 'text' && raw.padTo !== undefined) f.padTo = num(raw.padTo, 0, L.textMax);
+  if (raw.type === 'float' && raw.decimals !== undefined) f.decimals = num(raw.decimals, 0, 3);
   switch (raw.type) {
     case 'line':
     case 'rect':

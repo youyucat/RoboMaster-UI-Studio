@@ -195,6 +195,74 @@ test('rmui: export/import 保留 meta 与图形', () => {
   assert.strictEqual(back.frames.default.length, fixtures.length);
 });
 
+test('rmui: 导出稳定的 C 标识符并优先保留有效名称', () => {
+  const p = RMU.emptyProject();
+  p.frames = {
+    'HUD Status': [
+      { ...fixtures[0], name: 'L01', label: 'Power State', group: 'Main Group' },
+      { ...fixtures[0], name: 'L01', label: 'Power_State', group: 'Main Group' },
+      { ...fixtures[0], name: 'L03', label: 'Power_State', group: 'Main Group' },
+      { ...fixtures[0], name: 'L04', label: 'Power_State', group: 'Main_Group' },
+      { ...fixtures[0], name: 'L05', label: '中文', group: '9-组' },
+    ],
+    HUD_Status: [],
+    hud_status: [],
+    Interface: [],
+    types: [],
+  };
+  p.cur = 'HUD Status';
+  const before = JSON.stringify(p);
+  const obj = RMU.exportRmui(p);
+  const sceneKeys = Object.keys(obj.data);
+  const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  assert.ok(sceneKeys.every(x => identifier.test(x)), '帧名必须是 C 标识符');
+  assert.strictEqual(new Set(sceneKeys.map(x => x.toLowerCase())).size, sceneKeys.length);
+  assert.ok(!sceneKeys.some(x => /^(types|interface)$/i.test(x)), '帧名不得覆盖生成器的支持文件');
+  assert.ok(obj.data.HUD_Status, '保留已有合法帧名');
+  assert.notStrictEqual(obj.selected, 'HUD_Status');
+  const figures = Object.values(obj.data[obj.selected]);
+  assert.strictEqual(figures.length, 5, '图元键冲突不能覆盖图元');
+  assert.ok(figures.every(x => identifier.test(x.group) && identifier.test(x.name)));
+  assert.strictEqual(new Set(figures.map(x => `${x.group}/${x.name}`)).size, figures.length);
+  assert.strictEqual(figures[0].group, figures[1].group);
+  assert.strictEqual(figures[1].name, 'Power_State');
+  assert.strictEqual(figures[3].group, 'Main_Group');
+  assert.strictEqual(figures[3].name, 'Power_State');
+  assert.deepStrictEqual(RMU.exportRmui(p), obj);
+  assert.strictEqual(JSON.stringify(p), before, '导出不能修改原生工程');
+});
+
+test('rmui: 重新导入时恢复原有场景名、标签和分组', () => {
+  const p = RMU.emptyProject();
+  p.frames = {
+    '仪表 板': [
+      { ...fixtures[0], label: '9 V', group: '主 仪表' },
+      { ...fixtures[1], label: '9 V', group: '主 仪表' },
+    ],
+    default: [],
+  };
+  p.cur = '仪表 板';
+  const obj = RMU.exportRmui(p);
+  assert.notStrictEqual(obj.selected, p.cur);
+  const back = RMU.importRmui(JSON.parse(JSON.stringify(obj)));
+  assert.deepStrictEqual(Object.keys(back.frames), Object.keys(p.frames));
+  assert.strictEqual(back.cur, p.cur);
+  assert.deepStrictEqual(back.frames[p.cur].map(f => [f.label, f.group]), [['9 V', '主 仪表'], ['9 V', '主 仪表']]);
+  assert.strictEqual(new Set(back.frames[p.cur].map(f => f.name)).size, 2);
+});
+
+test('rmui: 旧版平铺格式仅按 .rmui 后缀识别，保留原生工程入口', () => {
+  const old = { item: { type: 'UiLine', name: 'Old Label', group: 'Old Group',
+    x: 10, y: 20, x2: 50, y2: 20, lineWidth: 2, layer: 0, color: 'main' } };
+  assert.ok(RMU.isRmuiFile(old, 'legacy.RMUI'));
+  assert.ok(!RMU.isRmuiFile(old, 'legacy.json'));
+  assert.ok(!RMU.isRmuiFile({ item: { type: 'unknown' } }, 'invalid.rmui'));
+  assert.ok(!RMU.isRmuiFile({ ...old, frames: { default: [] } }, 'backup.rmui'));
+  assert.ok(RMU.isRmuiFile({ version: 2, data: { default: old } }, 'designer.json'));
+  const legacy = RMU.importRmui(old);
+  assert.deepStrictEqual([legacy.frames.default[0].label, legacy.frames.default[0].group], ['Old Label', 'Old Group']);
+});
+
 test('model: 不区分红蓝方, 仅保留兵种编号', () => {
   const p = RMU.emptyProject();
   assert.ok(!('team' in p), '工程不应再有 team 字段');
@@ -312,6 +380,100 @@ test('presets: 摩擦轮开关灯带 0/1 信号与状态颜色映射', () => {
   pr.dynamic = RMU.Dynamic.normalize({ signals: p.signals });
   assert.strictEqual(RMU.Dynamic.apply(dot, pr, 0).color, 'main');
   assert.strictEqual(RMU.Dynamic.apply(dot, pr, 3).color, 'green');
+});
+
+test('presets: 弹量、射频与弹速由各自的模拟信号显示', () => {
+  const cases = [
+    ['ammo-count', 'ammo_remaining', 'int', 750, '发', 37.5, 38],
+    ['fire-rate', 'fire_rate', 'int', 20, '发/s', 12, 12],
+    ['bullet-speed', 'bullet_speed', 'float', 30, 'm/s', 16.1254, 16.125],
+  ];
+  for (const [presetId, signalId, type, max, unit, input, expected] of cases) {
+    const preset = RMU.PRESETS.find(p => p.id === presetId);
+    const params = Object.fromEntries(preset.params.map(p => [p.key, p.def]));
+    const project = RMU.emptyProject();
+    RMU.Dynamic.merge(project, preset.signals);
+    const signal = project.dynamic.signals.find(s => s.id === signalId);
+    assert.deepStrictEqual([signal.min, signal.max, signal.unit], [0, max, unit]);
+    const figure = preset.build(params).find(f => f.dyn?.signal === signalId);
+    assert.strictEqual(figure.type, type);
+    assert.strictEqual(RMU.figureRole(figure), 'dynamic');
+    project.dynamic.overrides[signalId] = input;
+    assert.strictEqual(RMU.Dynamic.apply(figure, project, 0).value, expected);
+    project.dynamic.overrides[signalId] = 0;
+    assert.strictEqual(RMU.Dynamic.apply(figure, project, 0).value, 0);
+  }
+});
+
+test('presets: 小陀螺开关与档位是独立的 HUD 状态', () => {
+  const preset = RMU.PRESETS.find(p => p.id === 'spin-indicator');
+  const params = Object.fromEntries(preset.params.map(p => [p.key, p.def]));
+  const figs = preset.build({ ...params, on: false, color: 'green' });
+  const toggle = figs.find(f => f.type === 'text' && f.dyn?.signal === 'spin_enabled');
+  const mode = figs.find(f => f.type === 'text' && f.dyn?.signal === 'spin_mode');
+  const arcs = figs.filter(f => f.type === 'arc');
+  const project = RMU.emptyProject();
+  RMU.Dynamic.merge(project, preset.signals);
+  assert.deepStrictEqual(preset.signals.map(s => [s.id, s.steps, s.stepLabels]), [
+    ['spin_enabled', [0, 1], { 0: '关', 1: '开' }],
+    ['spin_mode', [0, 1, 2], { 0: '关', 1: 'UNI 匀速', 2: 'VAR 变速' }],
+  ]);
+  const apply = f => RMU.Dynamic.apply(f, project, 0);
+  assert.strictEqual(toggle.text, 'SPIN OFF');
+  assert.ok(toggle.padTo >= 8);
+  assert.ok(mode.padTo >= 6);
+  assert.strictEqual(arcs.length, 4);
+  project.dynamic.overrides = { spin_enabled: 0, spin_mode: 2 };
+  assert.strictEqual(apply(toggle).text, 'SPIN OFF');
+  assert.strictEqual(apply(mode).text, 'VAR');
+  assert.ok(arcs.every(f => apply(f).color === 'white'));
+  project.dynamic.overrides.spin_enabled = 1;
+  assert.strictEqual(apply(toggle).text, 'SPIN ON');
+  assert.strictEqual(apply(mode).text, 'VAR');
+  assert.ok(arcs.every(f => apply(f).color === 'green'));
+  project.dynamic.overrides.spin_mode = 1;
+  assert.strictEqual(apply(mode).text, 'UNI');
+  assert.strictEqual(apply(toggle).text, 'SPIN ON');
+});
+
+test('presets: 0x0208 的显示名是「允许发弹量」并带 2027 协议来源', () => {
+  const preset = RMU.PRESETS.find(p => p.id === 'ammo-count');
+  assert.strictEqual(preset.name, '允许发弹量');
+  const signal = preset.signals.find(s => s.id === 'ammo_remaining');
+  assert.strictEqual(signal.name, '允许发弹量');
+  assert.match(signal.source, /0x0208/);
+  assert.match(signal.source, /允许发弹量/);
+  assert.match(signal.source, /表1-18/);
+});
+
+test('dynamic: 默认信号量程对齐 2027 官方参数', () => {
+  const power = RMU.Dynamic.DEFAULT_SIGNALS.find(s => s.id === 'power');
+  assert.strictEqual(power.max, 120); // 2027 最大为 RMUL 步兵 120W；3V3 步兵 75/90W
+  assert.match(power.source, /2027/);
+  const cap = RMU.Dynamic.DEFAULT_SIGNALS.find(s => s.id === 'cap');
+  assert.strictEqual(cap.name, '缓冲能量');
+  assert.strictEqual(cap.max, 60); // 2027 规则 3.3.1.4：缓冲能量上限 60J
+});
+
+test('protocol: 2027 V1.0.0 限额（30Hz / 112B / 7 图 / 30 字符 / 0-9 层）', () => {
+  assert.deepStrictEqual([
+    RMU.LIMITS.fps, RMU.LIMITS.packetBytes, RMU.LIMITS.perPacket,
+    RMU.LIMITS.textMax, RMU.LIMITS.layerMax, RMU.LIMITS.coordMax,
+  ], [30, 112, 7, 30, 9, 2047]);
+  assert.strictEqual(RMU.LIMITS.bytesPerSec, 3720);
+  assert.strictEqual(RMU.bytesPerSecFor(7), 5120); // 哨兵
+  assert.strictEqual(RMU.bytesPerSecFor(3), 3720); // 步兵
+});
+
+test('dynamic: 信号保留真实来源与步值标签（联调提示/固件 README 依赖）', () => {
+  const dyn = RMU.Dynamic.normalize({ signals: [{
+    id: 'spin_mode', name: '小陀螺档位', min: 0, max: 2, wave: 'step', steps: [0, 1, 2],
+    stepLabels: { 0: '关', 1: 'UNI 匀速', 2: 'VAR 变速' }, source: 'referee_spin_mode_e',
+  }] });
+  assert.deepStrictEqual(dyn.signals[0].stepLabels, { 0: '关', 1: 'UNI 匀速', 2: 'VAR 变速' });
+  assert.strictEqual(dyn.signals[0].source, 'referee_spin_mode_e');
+  const long = RMU.Dynamic.normalize({ signals: [{ id: 'x', source: 's'.repeat(300) }] }).signals[0];
+  assert.strictEqual(long.source.length, 160);
 });
 
 test('cimport: 南航指针/宏/strcpy 格式', () => {
@@ -552,8 +714,7 @@ test('elf: 15B 图形表启发式回退', () => {
   const figs = Array.from({ length: 6 }, (_, i) => ({
     name: 'G0' + (i + 1), type: 'rect', x: 10 + i * 110, y: 20, x2: 100 + i * 110, y2: 80, width: 2, color: 'white', layer: 0,
   }));
-  const frame = RMU.frameToSerialFrames(figs, 1, 0)[0];
-  const raw = Buffer.from(frame.subarray(13, 13 + 90));
+  const raw = Buffer.concat(figs.map(f => Buffer.from(RMU.encodeFigure(f))));
   const p = RMU.importElf(makeElfFixture(raw, true), 'table.elf');
   assert.strictEqual(p.frames.default.length, 6);
   assert.ok(/启发式/.test(p._importInfo.mode));
@@ -727,6 +888,7 @@ function simProject() {
 test('fwsim: 开机一次 ADD，静态/动态都先建出图元', () => {
   const s = RMU.FwSim.createSession(simProject());
   s.boot();
+  s.advance(102);
   const names = s.figures.map(f => f.name).sort();
   assert.deepStrictEqual(names, ['sd0', 'sl0', 'ss0']);
   assert.ok(s.packets[0].op === 'delAll', '开机先清屏');
@@ -738,15 +900,17 @@ test('fwsim: 状态变化只发变化项，且是 CHANGE', () => {
   const p = simProject();
   const s = RMU.FwSim.createSession(p);
   s.boot();
+  s.advance(102);
   const before = s.packets.length;
   const next = p.frames.default.map(f => Object.assign({}, f));
   next.find(f => f.name === 'sd0').text = 'VARY [Q/C]';
-  const sent = s.update(next);
+  s.update(next);
+  const sent = s.advance(34);
   assert.strictEqual(sent.length, 1, '只发 1 个字符包');
   assert.strictEqual(s.packets.length, before + 1);
   assert.strictEqual(sent[0].op, 'change');
   assert.strictEqual(sent[0].figs[0].name, 'sd0');
-  assert.strictEqual(s.figures.find(f => f.name === 'sd0').text, 'VARY [Q/C]');
+  assert.strictEqual(s.figures.find(f => f.name === 'sd0').text.trimEnd(), 'VARY [Q/C]');
   assert.ok(!sent.some(pk => pk.figs.some(f => f.name === 'ss0')), '静态标签不参与 CHANGE');
 });
 
@@ -754,13 +918,15 @@ test('client: CHANGE 改颜色不生效（实车确认）', () => {
   const p = simProject();
   const s = RMU.FwSim.createSession(p);
   s.boot();
+  s.advance(102);
   const next = p.frames.default.map(f => Object.assign({}, f));
   const target = next.find(f => f.name === 'sd0');
   target.text = 'VARY [Q/C]';
   target.color = 'green';                 // 固件以为能变绿
   s.update(next);
+  s.advance(34);
   const shown = s.figures.find(f => f.name === 'sd0');
-  assert.strictEqual(shown.text, 'VARY [Q/C]', '文本会变');
+  assert.strictEqual(shown.text.trimEnd(), 'VARY [Q/C]', '文本会变');
   assert.strictEqual(shown.color, 'white', '颜色不会变 —— 客户端对 CHANGE 的 color 不敏感');
 });
 
@@ -786,15 +952,16 @@ test('client: 字符超过 20 格被截断（DEV-13 实车证据）', () => {
 test('fwsim: 客户端重连清空后，靠周期重发逐个长回来', () => {
   const s = RMU.FwSim.createSession(simProject(), { stepMs: 150 });
   s.boot();
+  s.advance(102);
   assert.strictEqual(s.figures.length, 3);
   s.reconnect();
   assert.strictEqual(s.figures.length, 0, '重连瞬间客户端是空的');
-  s.advance(150);                       // 第 1 步
+  s.advance(170);                       // 含第一个可发送时隙
   assert.strictEqual(s.figures.length, 1);
   s.advance(600);                       // 够走完剩下 2 步
   assert.strictEqual(s.figures.length, 3, '重发一轮后全部恢复');
-  /* 每步实际耗时 = 发送阻塞 34ms + 节拍 150ms，所以 16 步约 2.9s */
-  assert.ok(s.clock >= 3 * 150, '时钟按真实阻塞推进');
+  const redraw = s.packets.slice(4);
+  assert.ok(redraw.every((p, i) => i === 0 || p.t - redraw[i - 1].t >= 150), '重绘遵守配置的最短间隔');
 });
 
 test('client: 按层号升序渲染，大层在上', () => {
@@ -810,11 +977,13 @@ test('fwsim: 产出真实 0x0301 字节帧，且状态变化走 CHANGE + CRC 可
   const p = simProject();
   const s = RMU.FwSim.createSession(p, { bytes: true, robotId: 3 });
   s.boot();
+  s.advance(102);
   const next = p.frames.default.map(f => Object.assign({}, f));
   const target = next.find(f => f.name === 'sd0');
   target.text = 'VARY [Q/C]';
   target.color = 'green';
   s.update(next);
+  s.advance(34);
 
   const st = s.byteStats;
   assert.ok(st.packets > 0, '有真实字节帧');
@@ -866,7 +1035,7 @@ function bitsOf(fig) {
   };
 }
 
-test('protocol: 浮点按官方表 2-24 编码（details_b 不影响显示）', () => {
+test('protocol: 浮点按 2027 表 1-28 编码（details_b 不影响显示）', () => {
   const bits = bitsOf({ name: 'sd5', type: 'float', x: 750, y: 230, fontSize: 18, value: 24, decimals: 2, width: 2, color: 'green', layer: 8 });
   assert.strictEqual(bits.a, 18, '字号进 a');
   assert.strictEqual(bits.b, 0, '浮点的 b(details_b) 必须是 0 —— 官方写的是 No effect');

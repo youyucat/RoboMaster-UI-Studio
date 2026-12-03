@@ -282,68 +282,66 @@ const PRESETS = [
   
   {
     id: 'bullet-speed', name: '弹速表', group: '发射机构', origin: 'community',
-    desc: '弹速数值 + 弧形表盘(0x0207 bullet_speed)',
+    desc: '显示弹丸速度 (m/s)。0x0207 bullet_speed 是测速模块实测初速；预览使用模拟信号。',
+    selectRole: 'value',
+    signals: [
+      { id: 'bullet_speed', name: '弹丸速度', min: 0, max: 30, period: 6, wave: 'triangle', phase: 0.19375, unit: 'm/s',
+        source: '0x0207 initial_speed 实测弹丸初速（2027 协议表1-17，m/s）；上限见 0x0201 bullet_speed_limit（步兵/哨兵 25、42mm 16.5）' },
+    ],
     params: [
       { key: 'x', label: '圆心 X', type: 'number', def: 1450, min: 0, max: 1920 },
       { key: 'y', label: '圆心 Y', type: 'number', def: 240, min: 0, max: 1080 },
       { key: 'r', label: '表盘半径', type: 'number', def: 60, min: 20, max: 200 },
       { key: 'speed', label: '弹速 m/s', type: 'number', def: 15.5, min: 0, max: 40 },
-      { key: 'limit', label: '限速 m/s', type: 'number', def: 18, min: 1, max: 40 },
       { key: 'color', label: '颜色', type: 'color', def: 'cyan' },
     ],
     build: p => {
       const t = 'bspeed';
-      const ratio = Math.max(0, Math.min(1, p.speed / p.limit));
-      /* 表盘弧: 协议角 240°→480°(即 240°..120° 跨 0°), 对应 0..限速 */
-      const a1 = Math.round((240 + 240 * ratio) % 360);
-      const valFig = num(t, p.x - 30, p.y - 2, p.speed, 18, 'white', 5, true);
-      valFig._limit = p.limit;
-      const gauge = G(t, { type: 'arc', x: p.x, y: p.y, rx: p.r, ry: p.r, a0: 240, a1: a1, width: 4, color: p.color, layer: 5 });
-      gauge._limit = p.limit;
+      /* 值放在表盘下方居中：客户端浮点固定 3 位小数（6 个字符），
+       * 塞进表盘会被圆弧穿过，放下面按字格宽度居中排。 */
+      const fs = Math.max(12, Math.min(18, Math.round(p.r * 0.42)));
+      const text = Number(p.speed || 0).toFixed(3);
+      const valX = Math.round(p.x - text.length * fs / 2);
+      const valY = p.y - p.r - 6;
+      const valFig = num(t, valX, valY, p.speed, fs, 'white', 5, true);
+      valFig._role = 'value';
+      valFig.dyn = { enabled: true, signal: 'bullet_speed', effect: 'text', decimals: 3 };
       return [
-        G(t, { type: 'arc', x: p.x, y: p.y, rx: p.r, ry: p.r, a0: 240, a1: 120, width: 2, color: 'white', layer: 5 }),
-        gauge,
+        G(t, { type: 'arc', x: p.x, y: p.y, rx: p.r, ry: p.r, a0: 240, a1: 120, width: 2, color: p.color, layer: 5 }),
         valFig,
-        label(t, p.x - 22, p.y - p.r - 8, 'm/s', 12, 'white', 5),
+        label(t, Math.round(p.x - 18), valY - fs - 8, 'm/s', 12, 'white', 5),
       ];
-    },
-    demo: figs => {
-      const steps = [];
-      const val = figs.find(f => f.type === 'float');
-      const arc = figs.find(f => f.type === 'arc' && f.width === 4);
-      if (!val && !arc) return steps;
-      const base = Number(val && val.value) || 15;
-      const limit = (val && val._limit) || (arc && arc._limit) || 18;
-      const amp = Math.min(5, Math.max(1, base * 0.35));
-      for (let i = 0; i <= 16; i++) {
-        const sp = Math.max(0, base + amp * Math.sin(i / 16 * Math.PI * 2));
-        const upd = [];
-        if (arc) upd.push({ ...arc, a1: Math.round((240 + 240 * Math.max(0, Math.min(1, sp / limit))) % 360) });
-        if (val) upd.push({ ...val, value: sp });
-        steps.push({ t: i * 100, op: 'update', figs: upd });
-      }
-      return steps;
     },
   },
   
   {
-    id: 'ammo-count', name: '剩余弹量', group: '发射机构', origin: 'community',
-    desc: '弹药图标 + 数值(0x0208 允许发弹量)',
+    id: 'ammo-count', name: '允许发弹量', group: '发射机构', origin: 'community',
+    desc: '显示 0x0208 允许发弹量（17mm）。预览使用模拟信号；语义与 2027 官方协议和规则一致。',
+    selectRole: 'value',
+    signals: [
+      { id: 'ammo_remaining', name: '允许发弹量', min: 0, max: 750, period: 20, wave: 'triangle', phase: 50 / 1498, unit: '发',
+        source: '0x0208 允许发弹量 projectile_allowance_17mm（2027 协议表1-18；步兵初始 0、哨兵 750、42mm 初始 0；兑换 10 金币/10 发）' },
+    ],
     params: [
       { key: 'x', label: 'X', type: 'number', def: 1620, min: 0, max: 1920 },
       { key: 'y', label: 'Y', type: 'number', def: 320, min: 0, max: 1080 },
-      { key: 'count', label: '剩余弹量', type: 'number', def: 50, min: 0, max: 999 },
+      { key: 'count', label: '允许发弹量', type: 'number', def: 50, min: 0, max: 999 },
       { key: 'fontSize', label: '字号', type: 'number', def: 26, min: 10, max: 80 },
       { key: 'color', label: '颜色', type: 'color', def: 'orange' },
     ],
     build: p => {
       const t = 'ammo';
+      const valFig = num(t, p.x + 14, p.y + 8, p.count, p.fontSize, 'white', 5);
+      valFig._role = 'value';
+      valFig.dyn = { enabled: true, signal: 'ammo_remaining', effect: 'text' };
       /* 弹丸图标: 小胶囊 */
       const figs = [
         G(t, { type: 'round', x: p.x, y: p.y + 4, r: 5, width: 2, color: p.color, layer: 5 }),
         G(t, { type: 'line', x: p.x - 5, y: p.y + 9, x2: p.x + 5, y2: p.y + 9, width: 4, color: p.color, layer: 5 }),
-        num(t, p.x + 14, p.y + 8, p.count, p.fontSize, 'white', 5),
-        label(t, p.x + 14, p.y - p.fontSize * 0.8 + 4, 'AMMO', 12, 'white', 5),
+        valFig,
+        /* 标签放在数值下方并留 10px 字格余量：客户端字模几乎填满字格，
+         * 之前紧贴数值底部会压到下沿笔画。 */
+        label(t, p.x + 14, p.y + 8 - p.fontSize - 10, 'AMMO', 12, 'white', 5),
       ];
       return figs;
     },
@@ -365,7 +363,12 @@ const PRESETS = [
   
   {
     id: 'fire-rate', name: '射频档位', group: '发射机构', origin: 'community',
-    desc: '当前射速(Hz)与限位(0x0207 射频)',
+    desc: '显示每秒发数 (发/s)。0x0207 的射频字段；预览使用模拟信号。',
+    selectRole: 'value',
+    signals: [
+      { id: 'fire_rate', name: '每秒发数', min: 0, max: 20, period: 8, wave: 'triangle', phase: 0.15, unit: '发/s',
+        source: '0x0207 launching_frequency 实测发射频率（2027 协议表1-17，单位 Hz；规则未固定上限，20 为本工具测试护栏）' },
+    ],
     params: [
       { key: 'x', label: 'X', type: 'number', def: 1620, min: 0, max: 1920 },
       { key: 'y', label: 'Y', type: 'number', def: 380, min: 0, max: 1080 },
@@ -374,10 +377,15 @@ const PRESETS = [
     ],
     build: p => {
       const t = 'frate';
+      /* 客户端字符格宽 = 字号：RATE 4×12=48，留 6px 再放 2 位数值(2×16=32)，
+       * 最后留 6px 给单位，避免实数叠字。 */
+      const valFig = num(t, p.x + 54, p.y + 20, p.rate, 16, p.color, 5);
+      valFig._role = 'value';
+      valFig.dyn = { enabled: true, signal: 'fire_rate', effect: 'text' };
       return [
         label(t, p.x, p.y + 20, 'RATE', 12, 'white', 5),
-        num(t, p.x + 46, p.y + 20, p.rate, 16, p.color, 5),
-        label(t, p.x + 86, p.y + 20, 'Hz', 12, 'white', 5),
+        valFig,
+        label(t, p.x + 92, p.y + 20, 'Hz', 12, 'white', 5),
       ];
     },
   },
@@ -545,13 +553,13 @@ const PRESETS = [
   
   {
     id: 'power-bar', name: '底盘功率条', group: '底盘与能量', origin: 'community',
-    desc: '外框 + 填充 + 功率数值(0x0201 功率上限/实测)',
+    desc: '显示车端测量或估算的实时功率。0x0201 的功率字段用于设定或校核上限。',
     params: [
       { key: 'x', label: '左下 X', type: 'number', def: 660, min: 0, max: 1920 },
       { key: 'y', label: '左下 Y', type: 'number', def: 900, min: 0, max: 1080 },
       { key: 'w', label: '条宽', type: 'number', def: 320, min: 40, max: 1900 },
-      { key: 'value', label: '当前功率 W', type: 'number', def: 45, min: 0, max: 200 },
-      { key: 'max', label: '上限 W', type: 'number', def: 60, min: 1, max: 500 },
+      { key: 'value', label: '实时功率 W', type: 'number', def: 45, min: 0, max: 200 },
+      { key: 'max', label: '满量程 W', type: 'number', def: 60, min: 1, max: 500 },
       { key: 'color', label: '填充色', type: 'color', def: 'cyan' },
     ],
     build: p => {
@@ -561,12 +569,18 @@ const PRESETS = [
       valFig._max = p.max;
       const fillFig = bar(t, p.x + 2, p.y + 2, Math.max(0, (p.w - 4) * ratio), h - 4, ratio > 0.9 ? 'pink' : p.color, 3);
       fillFig._baseColor = p.color;
+      if (p.signal) {
+        fillFig.dyn = { enabled: true, signal: p.signal, effect: 'x2', min: p.x + 2, max: p.x + p.w - 2 };
+        valFig.dyn = { enabled: true, signal: p.signal, effect: 'text' };
+      }
+      /* 单位按满量程位数排，避免 3 位功率压到 W 上；标签与边框留 10px 字格余量 */
+      const digits = Math.max(1, String(Math.round(Math.max(0, p.max))).length);
       return [
         G(t, { type: 'rect', x: p.x, y: p.y, x2: p.x + p.w, y2: p.y + h, width: 2, color: 'white', layer: 3 }),
         fillFig,
-        label(t, p.x, p.y + h + 16, 'CHASSIS POWER', 14, 'white', 3),
+        label(t, p.x, p.y + h + 24, 'CHASSIS POWER', 14, 'white', 3),
         valFig,
-        label(t, p.x + p.w + 48, p.y + h, 'W', 14, 'white', 3),
+        label(t, p.x + p.w + 10 + digits * 18 + 8, p.y + h, 'W', 14, 'white', 3),
       ];
     },
     demo: figs => {
@@ -975,7 +989,8 @@ const PRESETS = [
     desc: '原创: 0/1 开关状态灯, 绑定「摩擦轮开关」; 插入后播放自动红绿轮换, 属性面板可固定为关/开',
     selectRole: 'dot',
     signals: [
-      { id: 'friction', name: '摩擦轮开关', min: 0, max: 1, period: 4, wave: 'step', steps: [0, 1], unit: '' },
+      { id: 'friction', name: '摩擦轮开关', min: 0, max: 1, period: 4, wave: 'step', steps: [0, 1], unit: '',
+        stepLabels: { 0: '关', 1: '开' }, source: '测量状态：双轮到速；开源框架另用 friction_mode 命令枚举驱动 FRIC 灯（HNU basic_framework）' },
     ],
     params: [
       { key: 'x', label: '圆心 X', type: 'number', def: 960, min: 0, max: 1920 },
@@ -992,7 +1007,7 @@ const PRESETS = [
         type: 'round', x: p.x, y: p.y, r: p.r,
         width: Math.max(4, Math.round(p.r * 1.2)), color: p.offColor, layer: 5, _role: 'dot',
         dyn: {
-          enabled: true, signal: 'friction', effect: 'state', min: 0, max: 1, decimals: 0,
+          enabled: true, signal: p.signal || 'friction', effect: 'state', min: 0, max: 1, decimals: 0,
           colorMap: { 0: p.offColor, 1: p.onColor },
         },
       });
@@ -1004,23 +1019,47 @@ const PRESETS = [
 
   {
     id: 'spin-indicator', name: '小陀螺指示', group: '指示灯组', origin: 'cr',
-    desc: '原创: 旋转箭头环绕指示(开启时动画)',
+    desc: '分别显示小陀螺开关与档位，用两路信号独立模拟。',
+    selectRole: 'switch',
+    signals: [
+      { id: 'spin_enabled', name: '小陀螺开关', min: 0, max: 1, period: 8, wave: 'step', phase: 0.5, steps: [0, 1], stepLabels: { 0: '关', 1: '开' },
+        source: '控制状态：底盘模式 chassis_mode = SPIN（ClearWei/RM26_Client ChassisMode::SPIN；RP27-EC chassis_spin）' },
+      { id: 'spin_mode', name: '小陀螺档位', min: 0, max: 2, period: 9, wave: 'step', steps: [0, 1, 2], stepLabels: { 0: '关', 1: 'UNI 匀速', 2: 'VAR 变速' },
+        source: '小陀螺档位：开源实现多为底盘模式枚举（SPIN），细分档位/UNI-VAR 因队而异；此处示例沿用 UNI 匀速 / VAR 变速' },
+    ],
     params: [
       { key: 'x', label: '中心 X', type: 'number', def: 960, min: 0, max: 1920 },
       { key: 'y', label: '中心 Y', type: 'number', def: 700, min: 0, max: 1080 },
       { key: 'r', label: '半径', type: 'number', def: 30, min: 10, max: 120 },
-      { key: 'on', label: '开启', type: 'bool', def: true },
+      { key: 'on', label: '初始开启', type: 'bool', def: true },
       { key: 'color', label: '颜色', type: 'color', def: 'main' },
     ],
     build: p => {
       const t = 'spin';
       const figs = [];
+      const colorMap = { 0: 'white', 1: p.color };
+      const switchBinding = { enabled: true, signal: 'spin_enabled', effect: 'state', min: 0, max: 1, colorMap };
+      const switchColor = p.on ? p.color : 'white';
       /* 四段弧箭头 */
       for (let i = 0; i < 4; i++) {
         const a0 = i * 90 + 8;
-        figs.push(G(t, { type: 'arc', x: p.x, y: p.y, rx: p.r, ry: p.r, a0: a0, a1: a0 + 74, width: 2, color: p.on ? p.color : 'white', layer: 4, _role: 'arc', _i: i }));
+        figs.push(G(t, {
+          type: 'arc', x: p.x, y: p.y, rx: p.r, ry: p.r, a0, a1: a0 + 74, width: 2, color: switchColor, layer: 4,
+          _role: 'arc', _i: i, dyn: { ...switchBinding, colorMap: { ...colorMap } },
+        }));
       }
-      if (p.on) figs.push(label(t, p.x - 16, p.y - p.r - 8, 'SPIN', 12, p.color, 4));
+      const textX = p.x + p.r + 12;
+      const textMap = { 0: 'SPIN OFF', 1: 'SPIN ON' };
+      const switchFig = label(t, textX, p.y + 13, textMap[p.on ? 1 : 0], 12, switchColor, 4);
+      switchFig._role = 'switch';
+      switchFig.padTo = 8;
+      switchFig.dyn = { ...switchBinding, textMap };
+      const modeTextMap = { 0: 'OFF', 1: 'UNI', 2: 'VAR' };
+      const modeFig = label(t, textX, p.y - 5, modeTextMap[0], 12, 'white', 4);
+      modeFig._role = 'mode';
+      modeFig.padTo = 6;
+      modeFig.dyn = { enabled: true, signal: 'spin_mode', effect: 'state', min: 0, max: 2, textMap: modeTextMap };
+      figs.push(switchFig, modeFig);
       return figs;
     },
     demo: figs => {

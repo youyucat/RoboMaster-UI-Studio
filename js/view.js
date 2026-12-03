@@ -25,7 +25,6 @@ const View = {
   hover: null,
   runtime: null,    // 播放时: 运行时图形列表(替代编辑内容)
   roleView: false,  // 「静/动」角色视图: 压暗静态图元
-  reconnectView: false, // 「重连后」视图: 隐藏只发过一次的静态图元
   snapEnabled: true,/* 吸附/对齐辅助线 */
   currentColor: 'main', /* 新图形颜色, 由绘制工具面板选择 */
   currentWidth: 3,      /* 新图形线宽 */
@@ -35,6 +34,7 @@ const View = {
   bgImg: null,      // 客户端画面背景
   dirty: true,
   onCoords: null,   // (px协议坐标 | null)
+  onZoom: null,
   onToolDone: null, // 创建图形后回调(用于聚焦属性面板)
 
   init(canvas) {
@@ -55,6 +55,13 @@ const View = {
   resize() {
     const wrap = this.canvas.parentElement;
     const w = wrap.clientWidth, h = wrap.clientHeight;
+    /* 窗口/面板尺寸变化时保持缩放，只把视图中心跟着挪半个差值，
+     * 用户 100% 对照像素时不会被强制“适配窗口”。 */
+    if (this._size) {
+      this.panX += (w - this._size[0]) / 2;
+      this.panY += (h - this._size[1]) / 2;
+    }
+    this._size = [w, h];
     this.dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.max(1, w * this.dpr);
     this.canvas.height = Math.max(1, h * this.dpr);
@@ -68,6 +75,7 @@ const View = {
     this.zoom = Math.max(0.15, Math.min(w / L.screenW, h / L.screenH));
     this.panX = (this.canvas.parentElement.clientWidth - L.screenW * this.zoom) / 2;
     this.panY = (this.canvas.parentElement.clientHeight - L.screenH * this.zoom) / 2;
+    this._size = [this.canvas.parentElement.clientWidth, this.canvas.parentElement.clientHeight];
     this.invalidate();
   },
 
@@ -80,7 +88,10 @@ const View = {
     return [(sx - this.panX) / this.zoom, L.screenH - (sy - this.panY) / this.zoom];
   },
   selectedFigures() {
-    return Model.s.selected.map(n => Model.getFigure(n)).filter(Boolean);
+    const draft = this.dragging && this.dragging.draft;
+    const byName = draft ? new Map(draft.map(f => [f.name, f])) : null;
+    return Model.s.selected.map(n => byName?.get(n) || Model.getFigure(n))
+      .filter(f => f && !f.hidden && !f.locked);
   },
   selectionBounds() {
     return Transform ? Transform.bounds(this.selectedFigures()) : null;
@@ -151,6 +162,7 @@ const View = {
         const h = handleAt(sx, sy);
         if (h) {
           if (h.kind === 'rotate') this.beginRotate(sx, sy);
+          else if (h.kind.startsWith('point-')) this.beginPointEdit(h.kind);
           else this.beginScale(h.kind, sx, sy);
           return;
         }
@@ -172,7 +184,8 @@ const View = {
           } else {
             Model.addSelection(names);
           }
-          this.dragging = { mode: 'move', sx, sy, moved: false, names: Model.s.selected.slice(), undoPushed: false };
+          const orig = this.selectedFigures();
+          this.dragging = { mode: 'move', sx, sy, orig, frame: Model.cur(), names: orig.map(f => f.name) };
         } else {
           Model.select([]);
           if (e.shiftKey) {
@@ -235,42 +248,28 @@ const View = {
         this.panY = d.panY + (sy - d.sy);
         this.invalidate();
       } else if (d.mode === 'move') {
-        /* 拖拽起始快照: 始终以 快照+位移 计算, 位置不随事件累积 */
-        if (!d.orig) d.orig = d.names.map(n => { const f = Model.getFigure(n); return f ? JSON.parse(JSON.stringify(f)) : null; });
         let dx = Math.round((sx - d.sx) / this.zoom);
         let dy = Math.round(-(sy - d.sy) / this.zoom);
-        if (!e.altKey && this.snapEnabled) {
-          let box = null;
-          for (const o of d.orig) {
-            if (!o) continue;
-            const b = this.figBounds(o);
-            if (!b) continue;
-            box = box ? {
-              x0: Math.min(box.x0, b.x0), x1: Math.max(box.x1, b.x1),
-              y0: Math.min(box.y0, b.y0), y1: Math.max(box.y1, b.y1),
-            } : b;
-          }
-          const snapped = this.snapMoveBounds(box, dx, dy, new Set(d.names));
-          dx = snapped.dx; dy = snapped.dy;
+        if (!e.altKey && this.snapEnabled && (dx || dy)) {
+          ({dx, dy} = this.snapMoveBounds(Transform.bounds(d.orig), dx, dy, new Set(d.names)));
         } else {
           this.clearGuides();
         }
-        if (dx || dy) {
-          if (!d.undoPushed) { Model.pushHistory(); d.undoPushed = true; }
-          const cl = v => Math.max(0, Math.min(L.coordMax, Math.round(v)));
-          d.names.forEach((n, i) => {
-            const f = Model.getFigure(n), o = d.orig[i];
-            if (!f || !o) return;
-            f.x = cl(o.x + dx); f.y = cl(o.y + dy);
-            if (f.x2 !== undefined) { f.x2 = cl(o.x2 + dx); f.y2 = cl(o.y2 + dy); }
-          });
-          d.moved = true;
-          Model.scheduleSave();
-          Model.emit({ changed: true, redraw: true, dragging: true });
-        }
+        d.draft = d.orig.map(f => {
+          const draft = { ...f, x:clampC(f.x + dx), y:clampC(f.y + dy) };
+          if (f.x2 !== undefined) {
+            draft.x2 = clampC(f.x2 + dx);
+            draft.y2 = clampC(f.y2 + dy);
+          }
+          return draft;
+        });
+        if (!(dx || dy)) d.draft = d.orig;
+        this.invalidate();
       } else if (d.mode === 'scale') {
         const [fx, fy] = this.toProtoF(sx, sy);
         this.updateScale(d, fx, fy, e.shiftKey);
+      } else if (d.mode === 'point') {
+        this.updatePointEdit(d, px, py, e.shiftKey);
       } else if (d.mode === 'rotate') {
         this.updateRotate(d, sx, sy, e.shiftKey);
       } else if (d.mode === 'draw') {
@@ -319,8 +318,10 @@ const View = {
       if (d.mode === 'erase') {
         if (d.names.length) Model.removeFigures(d.names);
         this.invalidate();
+      } else if (d.mode === 'move' || d.mode === 'scale' || d.mode === 'point') {
+        Model.commitFigures(d.draft, d.frame);
       } else if (d.mode === 'rotate') {
-        if (Math.abs(d.deg) >= 0.5) {
+        if (d.frame === Model.cur() && Math.abs(d.deg) >= 0.5) {
           const res = Model.transformSelected({ type: 'rotate', deg: d.deg });
           if (res && res.warnings && res.warnings.length && this.onTransformNotice) this.onTransformNotice(res.warnings);
         }
@@ -342,6 +343,7 @@ const View = {
         const y0 = Math.min(d.sy, d.y0), y1 = Math.max(d.sy, d.y0);
         const hits = [];
         for (const f of Model.curFigs()) {
+          if (f.hidden || f.locked) continue;
           const [fx, fy] = this.toScreen(...this.figCenter(f));
           if (fx >= x0 - 4 && fx <= x1 + 4 && fy >= y0 - 4 && fy <= y1 + 4) hits.push(f.name);
         }
@@ -350,6 +352,8 @@ const View = {
       }
     });
 
+    cv.addEventListener('pointercancel', () => this.cancelDrag());
+    cv.addEventListener('lostpointercapture', () => { if (this.dragging) this.cancelDrag(); });
     cv.addEventListener('wheel', e => {
       e.preventDefault();
       const [sx, sy] = ptr(e);
@@ -366,7 +370,7 @@ const View = {
     window.addEventListener('keydown', e => {
       if (e.code === 'Space' && !e.repeat) {
         const t = document.activeElement;
-        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+        if (e.defaultPrevented || t?.isContentEditable || t?.matches('button, summary, input, textarea, select, a[href]')) return;
         this.spaceDown = true;
         this.canvas.style.cursor = 'grab';
         e.preventDefault();
@@ -375,36 +379,16 @@ const View = {
     });
     window.addEventListener('blur', () => { this.spaceDown = false; });
     window.addEventListener('keyup', e => {
-      if (e.code === 'Space') { this.spaceDown = false; this.canvas.style.cursor = this.tool === 'rotate' ? 'grab' : this.tool === 'select' ? 'default' : 'crosshair'; }
+      if (e.code === 'Space' && this.spaceDown) { this.spaceDown = false; this.canvas.style.cursor = this.tool === 'rotate' ? 'grab' : this.tool === 'select' ? 'default' : 'crosshair'; }
     });
     window.addEventListener('resize', () => this.invalidate());
   },
 
   inWindow(px, py) { return px >= 0 && px <= L.screenW && py >= 0 && py <= L.screenH; },
 
-  /* Esc: 取消进行中的拖拽(绘制取消/移动恢复/手柄恢复) */
+  /* 指针移动阶段只渲染草稿，松手时一次提交。 */
   cancelDrag() {
     this.guides = [];
-    const d = this.dragging;
-    if (!d) { this.invalidate(); return; }
-    if (d.mode === 'move' && d.orig && d.undoPushed) {
-      /* 恢复拖拽前位置(已在历史中入栈的快照不动, 恢复现场) */
-      d.orig.forEach((o, i) => {
-        const f = o && Model.getFigure(d.names[i]);
-        if (f) Object.assign(f, JSON.parse(JSON.stringify(o)));
-      });
-      Model.scheduleSave();
-      Model.emit({ changed: true, redraw: true });
-    } else if (d.mode === 'scale' && d.orig) {
-      d.orig.forEach((o, i) => {
-        const f = o && Model.getFigure(d.names[i]);
-        if (!f) return;
-        for (const key of Object.keys(f)) delete f[key];
-        Object.assign(f, JSON.parse(JSON.stringify(o)));
-      });
-      Model.scheduleSave();
-      Model.emit({ changed: true, redraw: true, structure: true });
-    }
     this.dragging = null;
     if (this.tool === 'select') this.canvas.style.cursor = 'default';
     else if (this.tool === 'rotate') this.canvas.style.cursor = 'grab';
@@ -425,7 +409,7 @@ const View = {
   /* 屏幕坐标 → 命中的图形(供右键菜单/外部使用) */
   hitAtScreen(sx, sy) {
     const [px, py] = this.toProto(sx, sy);
-    const figs = (this.runtime || Model.curFigs()).slice().sort((a, b) => b.layer - a.layer);
+    const figs = (this.runtime || Model.curFigs()).filter(f => !f.hidden && !f.locked).sort((a, b) => a.layer - b.layer).reverse();
     const tol = 6 / this.zoom;
     for (const f of figs) if (this.hitTest(f, px, py, tol)) return f;
     return null;
@@ -434,7 +418,11 @@ const View = {
   setBackground(img) { this.bgImg = img; this.invalidate(); },
 
   setTool(t) { this.tool = t; this.guides = []; this.canvas.style.cursor = t === 'select' ? 'default' : t === 'rotate' ? 'grab' : 'crosshair'; this.invalidate(); },
-  setRuntime(list) { this.runtime = list; this.invalidate(); },
+  setRuntime(list) {
+    if (list && this.dragging) this.cancelDrag();
+    this.runtime = list;
+    this.invalidate();
+  },
 
   figureFromDraw(d, uniform) {
     const base = {
@@ -487,15 +475,6 @@ const View = {
       _groupKey: 'shape',
     };
     const line = (ax, ay, bx, by) => ({ ...base, type: 'line', x: Math.round(ax), y: Math.round(ay), x2: Math.round(bx), y2: Math.round(by) });
-    const poly = (pts, closed = true) => {
-      const out = [];
-      for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
-        const a = pts[i], b = pts[(i + 1) % pts.length];
-        if (a[0] !== b[0] || a[1] !== b[1]) out.push(line(a[0], a[1], b[0], b[1]));
-      }
-      return out;
-    };
-
     if (d.tool === 'pencil') {
       const pts = d.points || [];
       if (pts.length < 2 || Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]) < 2) return [];
@@ -507,62 +486,14 @@ const View = {
     }
     if (w < 3 || h < 3) return [];
 
-    if (d.tool === 'triangle') return poly([[cx, y1], [x1, y0], [x0, y0]]);
-    if (d.tool === 'diamond') return poly([[cx, y1], [x1, cy], [cx, y0], [x0, cy]]);
-    if (d.tool === 'pentagon' || d.tool === 'hexagon') {
-      const n = d.tool === 'pentagon' ? 5 : 6;
-      const rx = w / 2, ry = h / 2, pts = [];
-      for (let i = 0; i < n; i++) {
-        const a = Math.PI / 2 + i * Math.PI * 2 / n;
-        pts.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
+    const shape = { ...base, type:'rect', x:x0, y:y0, x2:x1, y2:y1, _shape:d.tool };
+    if (Transform.compoundType(shape)) {
+      delete shape._groupKey;
+      if (d.tool === 'arrow') {
+        shape._shapeAxis = w >= h ? 'x' : 'y';
+        shape._shapeReverse = w >= h ? rawX1 < rawX0 : rawY1 < rawY0;
       }
-      return poly(pts);
-    }
-    if (d.tool === 'star') {
-      const rx = w / 2, ry = h / 2, pts = [];
-      for (let i = 0; i < 10; i++) {
-        const a = Math.PI / 2 + i * Math.PI / 5;
-        const r = i % 2 ? 0.44 : 1;
-        pts.push([cx + rx * r * Math.cos(a), cy + ry * r * Math.sin(a)]);
-      }
-      return poly(pts);
-    }
-    if (d.tool === 'arrow') {
-      const head = Math.min(Math.max(w, h) * 0.32, 60);
-      if (w >= h) {
-        const dir = rawX1 >= rawX0 ? 1 : -1;
-        const tip = dir > 0 ? x1 : x0, baseX = tip - dir * head;
-        const top = cy + h * 0.28, bot = cy - h * 0.28;
-        const pts = dir > 0
-          ? [[x0, top], [baseX, top], [baseX, y1], [tip, cy], [baseX, y0], [baseX, bot], [x0, bot]]
-          : [[x1, top], [baseX, top], [baseX, y1], [tip, cy], [baseX, y0], [baseX, bot], [x1, bot]];
-        return poly(pts);
-      }
-      const dir = rawY1 >= rawY0 ? 1 : -1;
-      const tip = dir > 0 ? y1 : y0, baseY = tip - dir * head;
-      const left = cx - w * 0.28, right = cx + w * 0.28;
-      const pts = dir > 0
-        ? [[left, y0], [left, baseY], [x0, baseY], [cx, tip], [x1, baseY], [right, baseY], [right, y0]]
-        : [[left, y1], [left, baseY], [x0, baseY], [cx, tip], [x1, baseY], [right, baseY], [right, y1]];
-      return poly(pts);
-    }
-    if (d.tool === 'roundrect') {
-      const r = Math.max(2, Math.min(w, h) * 0.2);
-      const out = [];
-      if (w > 2 * r) {
-        out.push(line(x0 + r, y1, x1 - r, y1));
-        out.push(line(x0 + r, y0, x1 - r, y0));
-      }
-      if (h > 2 * r) {
-        out.push(line(x0, y0 + r, x0, y1 - r));
-        out.push(line(x1, y0 + r, x1, y1 - r));
-      }
-      const arc = (ax, ay, a0, a1) => ({ ...base, type: 'arc', x: Math.round(ax), y: Math.round(ay), rx: Math.round(r), ry: Math.round(r), a0, a1 });
-      out.push(arc(x1 - r, y1 - r, 0, 90));
-      out.push(arc(x1 - r, y0 + r, 90, 180));
-      out.push(arc(x0 + r, y0 + r, 180, 270));
-      out.push(arc(x0 + r, y1 - r, 270, 359));
-      return out;
+      return [shape];
     }
     return [];
   },
@@ -575,22 +506,75 @@ const View = {
     const [x1, y1] = this.toScreen(box.x1, box.y0); // 屏幕右下
     const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
     const below = y0 < 32;
+    const known = this.selectedFigures();
+    const handles = [];
+    if (known.length === 1) {
+      const f = known[0];
+      const add = (kind, point, title) => {
+        const [x,y] = this.toScreen(...point);
+        handles.push({kind,x,y,title});
+      };
+      if (f.type === 'line') {
+        add('point-start', [f.x,f.y], '线段起点');
+        add('point-end', [f.x2,f.y2], '线段终点');
+      } else if (f.type === 'arc' && !Transform.matrixOf(f)) {
+        add('point-arc-start', Transform.pointOnArc(f,f.a0), '圆弧起始角');
+        add('point-arc-end', Transform.pointOnArc(f,f.a1), '圆弧终止角');
+      } else if (f.type === 'round' && !Transform.matrixOf(f)) {
+        add('point-radius', [f.x + f.r * Math.SQRT1_2, f.y + f.r * Math.SQRT1_2], '圆半径');
+      }
+    }
+    const hx = [], hy = [];
+    /* 水平/垂直直线（功率条、刻度线）的包围盒高度或宽度为 0：
+     * 中线上的 n/s/e/w 手柄会和图形重叠，拖动图形中段时会误触缩放手柄、
+     * 导致直线完全拖不动。退化方向不生成边/角手柄，只保留端点手柄和旋转。 */
+    const flatX = Math.abs(x1 - x0) < 8;
+    const flatY = Math.abs(y1 - y0) < 8;
+    if (!flatX && !flatY) {
+      hx.push({ kind: 'nw', x: x0, y: y0 }, { kind: 'ne', x: x1, y: y0 },
+        { kind: 'se', x: x1, y: y1 }, { kind: 'sw', x: x0, y: y1 });
+    }
+    if (!flatY) hx.push({ kind: 'n', x: mx, y: y0 }, { kind: 's', x: mx, y: y1 });
+    if (!flatX) hy.push({ kind: 'e', x: x1, y: my }, { kind: 'w', x: x0, y: my });
     return [
-      { kind: 'nw', x: x0, y: y0 }, { kind: 'n', x: mx, y: y0 }, { kind: 'ne', x: x1, y: y0 },
-      { kind: 'e', x: x1, y: my }, { kind: 'se', x: x1, y: y1 }, { kind: 's', x: mx, y: y1 },
-      { kind: 'sw', x: x0, y: y1 }, { kind: 'w', x: x0, y: my },
+      ...handles,
+      ...hx, ...hy,
       { kind: 'rotate', x: mx, y: below ? y1 + 26 : y0 - 26, side: below ? 'bottom' : 'top' },
     ];
+  },
+  beginPointEdit(kind) {
+    const f = this.selectedFigures()[0];
+    if (f) this.dragging = {mode:'point', kind, orig:f, frame:Model.cur()};
+  },
+  updatePointEdit(d, x, y, shift) {
+    const f = d.orig;
+    const draft = { ...f };
+    if (d.kind === 'point-start' || d.kind === 'point-end') {
+      const isStart = d.kind === 'point-start';
+      const ax = isStart ? f.x2 : f.x, ay = isStart ? f.y2 : f.y;
+      if (shift) {
+        if (Math.abs(x - ax) >= Math.abs(y - ay)) y = ay;
+        else x = ax;
+      }
+      draft[isStart ? 'x' : 'x2'] = clampC(x);
+      draft[isStart ? 'y' : 'y2'] = clampC(y);
+    } else if (d.kind === 'point-radius') {
+      draft.r = Math.max(1, Math.min(L.radiusMax, Math.round(Math.hypot(x-f.x,y-f.y))));
+    } else {
+      const angle = Transform.arcAngle(f, x, y);
+      draft[d.kind === 'point-arc-start' ? 'a0' : 'a1'] =
+        (shift ? Math.round(angle / 15) * 15 : Math.round(angle)) % 360;
+    }
+    d.draft = [draft];
+    this.invalidate();
   },
   beginScale(kind, sx, sy) {
     const figs = this.selectedFigures();
     const box = Transform && Transform.bounds(figs);
     if (!box) return;
     this.dragging = {
-      mode: 'scale', kind, box,
-      orig: figs.map(f => JSON.parse(JSON.stringify(f))),
-      names: figs.map(f => f.name),
-      undoPushed: false,
+      mode: 'scale', kind, box, frame: Model.cur(),
+      orig: figs,
     };
   },
   beginRotate(sx, sy) {
@@ -600,8 +584,8 @@ const View = {
     const [csx, csy] = this.toScreen(box.cx, box.cy);
     const startAng = Math.atan2(sy - csy, sx - csx);
     this.dragging = {
-      mode: 'rotate',
-      orig: figs.map(f => JSON.parse(JSON.stringify(f))),
+      mode: 'rotate', frame: Model.cur(),
+      orig: figs,
       names: figs.map(f => f.name),
       box, deg: 0, preview: null,
       startAng, prevAng: startAng, accum: 0,
@@ -625,21 +609,13 @@ const View = {
     }
     sx = Math.max(0.01, Math.min(50, sx));
     sy = Math.max(0.01, Math.min(50, sy));
-    if (Math.abs(sx - 1) < 1e-4 && Math.abs(sy - 1) < 1e-4) return;
+    const unchanged = Math.abs(sx - 1) < 1e-4 && Math.abs(sy - 1) < 1e-4;
     const anchor = {
       x: east ? b.x0 : west ? b.x1 : b.cx,
       y: south ? b.y1 : north ? b.y0 : b.cy,
     };
-    const res = Transform.scale(d.orig, sx, sy, anchor);
-    if (!d.undoPushed) { Model.pushHistory(); d.undoPushed = true; }
-    d.names.forEach((n, i) => {
-      const f = Model.getFigure(n), o = res.figs[i];
-      if (!f || !o) return;
-      for (const key of Object.keys(f)) delete f[key];
-      Object.assign(f, o);
-    });
-    Model.scheduleSave();
-    Model.emit({ changed: true, redraw: true, structure: true, dragging: true });
+    d.draft = unchanged ? d.orig : Transform.editableScale(d.orig, sx, sy, anchor);
+    this.invalidate();
   },
   updateRotate(d, sx, sy, shift) {
     const [csx, csy] = this.toScreen(d.box.cx, d.box.cy);
@@ -652,7 +628,7 @@ const View = {
     let deg = d.accum * 180 / Math.PI;
     if (shift) deg = Math.round(deg / 15) * 15;
     d.deg = deg;
-    d.preview = Transform.rotate(d.orig, deg, { center: d.box }).figs;
+    d.preview = Transform.editableRotate(d.orig, deg, d.box);
     this.invalidate();
   },
 
@@ -662,6 +638,11 @@ const View = {
   },
 
   hitTest(f, px, py, tol) {
+    const points = Transform.editableOutline(f);
+    if (points) {
+      return points.slice(1).some(([x,y],i) =>
+        distSeg(px, py, points[i][0], points[i][1], x, y) <= tol + f.width / 2);
+    }
     switch (f.type) {
       case 'line': return distSeg(px, py, f.x, f.y, f.x2, f.y2) <= tol + f.width / 2;
       case 'rect': {
@@ -678,9 +659,10 @@ const View = {
         const n = Math.hypot((px - f.x) / rx, (py - f.y) / ry);
         if (Math.abs(n - 1) * Math.min(rx, ry) > tol + f.width) return false;
         if (f.type !== 'arc') return true;
-        const ang = ((Math.atan2(py - f.y, px - f.x) * 180 / Math.PI) + 90 + 360) % 360; // 协议角
+        const ang = Transform.arcAngle(f, px, py);
         const a0 = f.a0, a1 = f.a1;
-        if (a0 <= a1) return ang >= a0 && ang <= a1;
+        if (a0 === a1) return true;
+        if (a0 < a1) return ang >= a0 && ang <= a1;
         return ang >= a0 || ang <= a1;
       }
       case 'text': case 'int': case 'float': {
@@ -700,26 +682,29 @@ const View = {
   },
 
   colorOf(f) {
-    if (f.color === 'main') return RMU.MAIN_RGB;
+    if (f.color === 'main') return f._senderId >= 100 && f._senderId < 200 ? RMU.BLUE_MAIN_RGB : RMU.MAIN_RGB;
     if (f.color && f.color[0] === '#') return f.color; /* 自定义 RGB(设计自由色) */
     return RMU.COLOR_RGB[f.color] || '#FFF';
   },
 
   /* ---- 渲染 ---- */
   render() {
-    const ctx = this.ctx, k = this.zoom * this.dpr;
+    const ctx = this.ctx;
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
     const W = this.canvas.width / this.dpr, H = this.canvas.height / this.dpr;
     ctx.clearRect(0, 0, W, H);
 
-    /* 画布底色与窗口区域 */
+    /* 工作台底色由样式表提供，只在这里绘制选手客户端窗口。 */
     const [wx, wy] = this.toScreen(0, L.screenH);
     const ww = L.screenW * this.zoom, wh = L.screenH * this.zoom;
-    ctx.fillStyle = '#05080D';
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#070B12';
+    ctx.save();
+    ctx.shadowColor = 'rgba(33, 24, 62, .28)';
+    ctx.shadowBlur = 22 * this.dpr;
+    ctx.shadowOffsetY = 8 * this.dpr;
+    ctx.fillStyle = this.runtime ? '#0e111b' : '#181526';
     ctx.fillRect(wx, wy, ww, wh);
+    ctx.restore();
 
     /* 客户端画面背景(cover 裁切, 透明度可调) */
     const bg = Model.s.project.bg;
@@ -738,8 +723,8 @@ const View = {
       ctx.restore();
     }
 
-    this.drawGrid(wx, wy, ww, wh);
     if (!this.runtime) {
+      this.drawGrid(wx, wy, ww, wh);
       this.drawSafeArea(wx, wy, ww, wh);
       this.drawRuler(wx, wy, ww, wh);
     }
@@ -750,13 +735,14 @@ const View = {
     ctx.rect(wx, wy, ww, wh);
     ctx.clip();
 
-    const figs = (this.runtime || Model.curFigs()).slice().sort((a, b) => a.layer - b.layer);
+    const draft = !this.runtime && this.dragging && this.dragging.draft;
+    const edits = draft ? new Map(draft.map(f => [f.name, f])) : null;
+    const figs = (this.runtime || Model.curFigs()).filter(f => !f.hidden)
+      .map(f => edits?.get(f.name) || f).sort((a, b) => a.layer - b.layer);
     const rotating = !this.runtime && this.dragging && this.dragging.mode === 'rotate';
     const fading = rotating ? new Set(Model.s.selected) : null;
     for (const f of figs) {
       if (f.name === this.inlineEditName) continue;
-      /* 客户端刚重启/切视角：本地 UI 被清空，只发过一次的静态图元要等下一轮重发才回来 */
-      if (!this.runtime && this.reconnectView && RMU.figureRole(f) === 'static') continue;
       let dim = false;
       if (fading && fading.has(f.name)) { ctx.globalAlpha = 0.22; }
       else if (!this.runtime && this.roleView && RMU.figureRole(f) === 'static') { ctx.globalAlpha = 0.28; dim = true; }
@@ -768,12 +754,13 @@ const View = {
     ctx.restore();
 
     /* 窗口边框 */
-    ctx.strokeStyle = '#3E4E64';
+    ctx.strokeStyle = '#796b99';
     ctx.lineWidth = 1;
     ctx.strokeRect(wx + 0.5, wy + 0.5, ww - 1, wh - 1);
 
     if (!this.runtime) this.drawEditorOverlays();
     ctx.restore();
+    this.onZoom?.(this.zoom);
   },
 
   drawGrid(wx, wy, ww, wh) {
@@ -789,7 +776,7 @@ const View = {
       const [, sy] = this.toScreen(0, y);
       ctx.moveTo(wx, sy + 0.5); ctx.lineTo(wx + ww, sy + 0.5);
     }
-    ctx.strokeStyle = 'rgba(58,78,100,0.18)';
+    ctx.strokeStyle = 'rgba(135,119,176,0.18)';
     ctx.stroke();
   },
 
@@ -804,10 +791,10 @@ const View = {
     const [, syHi] = this.toScreen(0, yMax);            // 安全区上沿
     const [, syLo] = this.toScreen(0, yMin);            // 安全区下沿
     ctx.save();
-    ctx.fillStyle = 'rgba(255,90,54,0.055)';
+    ctx.fillStyle = 'rgba(159,123,224,0.095)';
     ctx.fillRect(wx, syTop, ww, syHi - syTop);
     ctx.fillRect(wx, syLo, ww, syBot - syLo);
-    ctx.strokeStyle = 'rgba(255,90,54,0.28)';
+    ctx.strokeStyle = 'rgba(181,149,235,0.36)';
     ctx.setLineDash([4, 5]);
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -816,7 +803,7 @@ const View = {
     ctx.stroke();
     ctx.setLineDash([]);
     if (this.zoom > 0.45) {
-      ctx.fillStyle = 'rgba(255,90,54,0.55)';
+      ctx.fillStyle = 'rgba(213,191,247,0.64)';
       ctx.font = '10px "JetBrains Mono", Consolas, monospace';
       ctx.fillText('客户端 HUD 遮挡区', wx + 6, syTop + 12);
       ctx.fillText('客户端 HUD 遮挡区', wx + 6, syBot - 5);
@@ -826,8 +813,8 @@ const View = {
 
   drawRuler(wx, wy, ww, wh) {    const ctx = this.ctx;
     ctx.font = '10px "JetBrains Mono", Consolas, monospace';
-    ctx.fillStyle = '#64798F';
-    ctx.strokeStyle = '#3E4E64';
+    ctx.fillStyle = '#978aad';
+    ctx.strokeStyle = '#4b3f65';
     ctx.lineWidth = 1;
     const step = this.zoom >= 0.8 ? 100 : 200;
     /* 底边刻度(X 协议坐标) */
@@ -860,6 +847,14 @@ const View = {
     ctx.fillStyle = color;
     ctx.lineWidth = Math.max(1, f.width * k);
     ctx.lineCap = 'butt';
+    const points = Transform.editableOutline(f);
+    if (points) {
+      ctx.beginPath();
+      ctx.moveTo(...toScreen(...points[0]));
+      for (const point of points.slice(1)) ctx.lineTo(...toScreen(...point));
+      ctx.stroke();
+      return;
+    }
     switch (f.type) {
       case 'line': {
         const [x0, y0] = toScreen(f.x, f.y);
@@ -887,7 +882,7 @@ const View = {
       }
       case 'arc': {
         const [cx, cy] = toScreen(f.x, f.y);
-        const a0 = protoAngleToCanvas(f.a0), a1 = protoAngleToCanvas(f.a1);
+        const a0 = protoAngleToCanvas(f.a0), a1 = f.a0 === f.a1 ? a0 + TAU : protoAngleToCanvas(f.a1);
         ctx.beginPath();
         ctx.ellipse(cx, cy, Math.max(0.5, f.rx * k), Math.max(0.5, f.ry * k), 0, a0, a1, false);
         ctx.stroke();
@@ -909,6 +904,7 @@ const View = {
   drawEditorOverlays() {
     const ctx = this.ctx, k = this.zoom;
     const d = this.dragging;
+    const selection = '#b899ff';
     /* 客户端一致性风险: 导入诊断命中的图元打红色 ! 角标 */
     const issues = (Model.s.project && Model.s.project.clientIssues) || [];
     if (issues.length && k >= 0.4) {
@@ -960,7 +956,7 @@ const View = {
       const [wx, wy] = this.toScreen(0, L.screenH);
       const ww = L.screenW * k, wh = L.screenH * k;
       ctx.save();
-      ctx.strokeStyle = 'rgba(255,90,54,0.6)';
+      ctx.strokeStyle = '#b899ff99';
       ctx.lineWidth = 1;
       ctx.setLineDash([6, 4]);
       for (const g of this.guides) {
@@ -978,7 +974,7 @@ const View = {
     }
     /* 框选 */
     if (d && d.mode === 'rubber') {
-      ctx.strokeStyle = 'rgba(255,90,54,0.8)';
+      ctx.strokeStyle = '#b899ffcc';
       ctx.setLineDash([4, 3]);
       ctx.strokeRect(Math.min(d.sx, d.x0), Math.min(d.sy, d.y0), Math.abs(d.x0 - d.sx), Math.abs(d.y0 - d.sy));
       ctx.setLineDash([]);
@@ -1000,7 +996,7 @@ const View = {
       if (pb) {
         const [px0, py0] = this.toScreen(pb.x0, pb.y1);
         const [px1, py1] = this.toScreen(pb.x1, pb.y0);
-        ctx.strokeStyle = 'rgba(255,90,54,0.95)';
+        ctx.strokeStyle = selection;
         ctx.setLineDash([6, 4]);
         ctx.lineWidth = 1;
         ctx.strokeRect(px0 - 4, py0 - 4, px1 - px0 + 8, py1 - py0 + 8);
@@ -1010,7 +1006,7 @@ const View = {
       const label = Math.round(d.deg) + '°';
       ctx.font = '600 11px "JetBrains Mono", Consolas, monospace';
       const tw = ctx.measureText(label).width;
-      ctx.fillStyle = '#FF5A36';
+      ctx.fillStyle = selection;
       ctx.fillRect(ccx - tw / 2 - 7, ccy - 28, tw + 14, 20);
       ctx.fillStyle = '#0A101B';
       ctx.textAlign = 'center';
@@ -1024,7 +1020,7 @@ const View = {
     if (box && (!d || d.mode !== 'rotate')) {
       const [bx, by] = this.toScreen(box.x0, box.y1);
       const [ex, ey] = this.toScreen(box.x1, box.y0);
-      ctx.strokeStyle = 'rgba(255,90,54,0.9)';
+      ctx.strokeStyle = selection;
       ctx.setLineDash([5, 4]);
       ctx.lineWidth = 1;
       ctx.strokeRect(bx - 4, by - 4, ex - bx + 8, ey - by + 8);
@@ -1035,7 +1031,7 @@ const View = {
         const rot = hs.find(h => h.kind === 'rotate');
         const anchor = rot && hs.find(h => h.kind === (rot.side === 'bottom' ? 's' : 'n'));
         if (anchor && rot) {
-          ctx.strokeStyle = 'rgba(255,90,54,0.7)';
+          ctx.strokeStyle = '#b899ffb3';
           ctx.beginPath();
           ctx.moveTo(anchor.x, anchor.y + (rot.side === 'bottom' ? 4 : -4));
           ctx.lineTo(rot.x, rot.y + (rot.side === 'bottom' ? -6 : 6));
@@ -1043,7 +1039,7 @@ const View = {
         }
         for (const h of hs) {
           if (h.kind === 'rotate' || this.tool === 'rotate') continue;
-          ctx.fillStyle = '#FF5A36';
+          ctx.fillStyle = selection;
           ctx.strokeStyle = '#0A101B';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
@@ -1051,7 +1047,7 @@ const View = {
           ctx.fill(); ctx.stroke();
         }
         if (rot) {
-          ctx.fillStyle = '#FF5A36';
+          ctx.fillStyle = selection;
           ctx.strokeStyle = '#0A101B';
           ctx.lineWidth = 1.5;
           ctx.beginPath(); ctx.arc(rot.x, rot.y, 7, 0, TAU); ctx.fill(); ctx.stroke();
@@ -1065,28 +1061,14 @@ const View = {
     }
   },
 
-  figBounds(f) {
-    switch (f.type) {
-      case 'line': case 'rect':
-        return { x0: Math.min(f.x, f.x2), x1: Math.max(f.x, f.x2), y0: Math.min(f.y, f.y2), y1: Math.max(f.y, f.y2) };
-      case 'round': return { x0: f.x - f.r, x1: f.x + f.r, y0: f.y - f.r, y1: f.y + f.r };
-      case 'ellipse': case 'arc': return { x0: f.x - f.rx, x1: f.x + f.rx, y0: f.y - f.ry, y1: f.y + f.ry };
-      case 'text': case 'int': case 'float': {
-        const label = this.textOf(f);
-        const fs = f.fontSize || 20;
-        /* 客户端锚点是文字框上沿（屏幕坐标），框向协议 -y 方向延伸一个字号 */
-        return { x0: f.x, x1: f.x + RMU.textWidth(label, fs), y0: f.y - fs, y1: f.y };
-      }
-    }
-    return null;
-  },
+  figBounds(f) { return Transform.figBounds(f); },
 
   /* ---- 吸附 / 对齐辅助线 ---- */
   snapTargets(exclude) {
     const xs = [0, L.screenW / 2, L.screenW];
     const ys = [0, L.screenH / 2, L.screenH];
     for (const f of Model.curFigs()) {
-      if (exclude && exclude.has(f.name)) continue;
+      if (f.hidden || (exclude && exclude.has(f.name))) continue;
       const b = this.figBounds(f);
       if (!b) continue;
       xs.push(b.x0, b.x1, (b.x0 + b.x1) / 2);
@@ -1148,6 +1130,7 @@ const View = {
 function clampC(v) { return Math.max(0, Math.min(L.coordMax, Math.round(v))); }
 function cursorForHandle(kind) {
   if (kind === 'rotate') return 'grab';
+  if (kind.startsWith('point-')) return 'crosshair';
   if (kind === 'nw' || kind === 'se') return 'nwse-resize';
   if (kind === 'ne' || kind === 'sw') return 'nesw-resize';
   if (kind === 'n' || kind === 's') return 'ns-resize';

@@ -44,10 +44,10 @@ $('#modalConfirm').addEventListener('click', e => {
 /* ============ 弹窗通用 ============ */
 function openModal(sel) {
   const m = $(sel);
+  m._lastFocus = document.activeElement;
   m.hidden = false;
   const focusable = m.querySelector('input,select,button:not([data-close])');
   if (focusable) focusable.focus();
-  m._lastFocus = document.activeElement;
 }
 function closeModal(sel) {
   const m = $(sel);
@@ -63,11 +63,24 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    $$('.modal-backdrop:not([hidden])').forEach(m => closeModal('#' + m.id));
+    const dialogs = $$('.modal-backdrop:not([hidden])');
+    if (dialogs.length) {
+      const last = dialogs[dialogs.length - 1];
+      closeModal('#' + last.id);
+      if (last.id === 'modalConfirm' && confirmResolve) confirmResolve(false);
+      return;
+    }
     hideExportMenu();
+    hideProjectMenu();
     closeCtxMenu();
-    View.drilledGroup = null;
-    if (Runner.playing) Runner.stop();
+    for (const details of $$('.canvas-options[open], #studioMoreTools[open]')) details.open = false;
+    const rail = $('#workbench').dataset.rail;
+    if (rail) {
+      setStudioRail('');
+      railButtons[rail]?.focus();
+    }
+    if (Workbench.current() === 'preview') Workbench.pause();
+    else View.drilledGroup = null;
   }
 });
 $$('.modal-backdrop').forEach(m => m.addEventListener('mousedown', e => {
@@ -75,12 +88,15 @@ $$('.modal-backdrop').forEach(m => m.addEventListener('mousedown', e => {
 }));
 
 /* ============ 启动 ============ */
+const firstLaunch = !window.ProjectStore.activeId();
 Model.loadSaved();
 View.init($('#cvMain'));
 View.onTransformNotice = msgs => { if (msgs && msgs.length) toast(msgs[0], 'warn'); };
-$('#cvMain').addEventListener('pointerdown', () => {
-  if (Runner.playing) toast('播放中不能编辑，先点“停止”', 'info');
-}, true);
+const zoomLabel = $('#zoomLabel');
+View.onZoom = zoom => {
+  const label = Math.round(zoom * 100) + '%';
+  if (zoomLabel.textContent !== label) zoomLabel.textContent = label;
+};
 View.fit();
 View.onCoords = (inWin, p) => {
   $('#coordReadout').textContent = inWin
@@ -97,12 +113,14 @@ View.onToolDone = fig => {
     if (fig.type === 'text' || fig.type === 'int' || fig.type === 'float') focusPropField('value');
   }
 };
-window.addEventListener('resize', () => View.fit());
+/* 窗口尺寸变化只重算画布尺寸，不强制“适配窗口”：
+ * 用户手动缩放到 100% 对照像素时，拖动窗口边框不应把缩放重置。 */
+window.addEventListener('resize', () => { if (Workbench.current() !== 'firmware') View.resize(); });
 
 /* ============ 客户端画面背景 ============ */
 (function initBg() {
   const bgImg = new Image();
-  bgImg.onload = () => View.setBackground(bgImg);
+  bgImg.onload = () => { if (!Model.s.project.bg.custom) View.setBackground(bgImg); };
   bgImg.src = RMU.DEFAULT_BG;
   window.__bgDefault = bgImg; /* 防止 GC */
 
@@ -110,13 +128,17 @@ window.addEventListener('resize', () => View.fit());
   function applyBg() {
     const bg = Model.s.project.bg;
     $('#btnBg').classList.toggle('active', !!bg.enabled);
+    $('#btnBg').setAttribute('aria-pressed', String(!!bg.enabled));
     $('#bgOpacity').value = Math.round(bg.opacity * 100);
-    if (bg.custom && !customImg) {
-      customImg = new Image();
-      customImg.onload = () => { View.setBackground(customImg); };
-      customImg.src = bg.custom;
+    if (bg.custom && (!customImg || customImg.src !== bg.custom)) {
+      const next = new Image();
+      customImg = next;
+      next.onload = () => { if (customImg === next) View.setBackground(next); };
+      next.src = bg.custom;
+    } else if (!bg.custom) {
+      customImg = null;
+      View.setBackground(bgImg);
     }
-    if (!bg.custom) View.setBackground(bgImg);
   }
   Model.on(ev => { if (ev.meta) applyBg(); });
 
@@ -124,21 +146,11 @@ window.addEventListener('resize', () => View.fit());
   $('#bgOpacity').addEventListener('input', e => Model.setBg({ opacity: +e.target.value / 100 }));
   $('#btnRole').addEventListener('click', () => {
     View.roleView = !View.roleView;
-    $('#btnRole').classList.toggle('active', View.roleView);
+    $('#btnRole').setAttribute('aria-pressed', String(View.roleView));
     View.invalidate();
     const figs = Model.curFigs();
     const dyn = figs.filter(f => RMU.figureRole(f) === 'dynamic').length;
     toast(`静/动视图：静态 ${figs.length - dyn} 个（压暗）· 动态 ${dyn} 个（打 D 标）`, 'info');
-  });
-  $('#btnReconnect').addEventListener('click', () => {
-    View.reconnectView = !View.reconnectView;
-    $('#btnReconnect').classList.toggle('active', View.reconnectView);
-    View.invalidate();
-    const figs = Model.curFigs();
-    const hid = figs.filter(f => RMU.figureRole(f) === 'static').length;
-    toast(View.reconnectView
-      ? `模拟客户端重启：${hid} 个静态图元消失。固件若不重发，它们永远回不来 —— 这就是"标签在/不在"的根因`
-      : '恢复完整画面', View.reconnectView ? 'warn' : 'info');
   });
   $('#btnBgFile').addEventListener('click', () => $('#bgFile').click());
   $('#bgFile').addEventListener('change', e => {
@@ -163,7 +175,7 @@ window.addEventListener('resize', () => View.fit());
 
 /* ============ 左栏模式 / 工程树 / 图层树 ============ */
 const LEFT_MODE_KEY = 'rmjitui.leftMode';
-let leftMode = 'draw';
+let leftMode = 'layers';
 let projectTreeInit = false;
 const openProjects = new Set();
 const openFrames = new Set();
@@ -217,16 +229,17 @@ function makeTreeRow(level, opts) {
   if (opts.title) row.title = opts.title;
   row.tabIndex = 0;
   row.addEventListener('click', e => {
-    if (e.target.closest('.tree-twisty,.tree-del')) return;
+    if (e.target.closest('.tree-twisty,.tree-del,.tree-action')) return;
     row.focus({ preventScroll: true });
     if (opts.onClick) opts.onClick(e);
   });
   row.addEventListener('keydown', e => {
+    if (e.target !== row) return;
     if (e.key === 'F2' && opts.onRename) { e.preventDefault(); e.stopPropagation(); opts.onRename(); }
     else if ((e.key === 'Enter' || e.key === ' ') && opts.onClick) { e.preventDefault(); opts.onClick(e); }
   });
   if (opts.onDblClick) row.addEventListener('dblclick', e => {
-    if (e.target.closest('.tree-twisty,.tree-del')) return;
+    if (e.target.closest('.tree-twisty,.tree-del,.tree-action')) return;
     opts.onDblClick(e);
   });
   if (opts.onDelete) {
@@ -240,13 +253,13 @@ function makeTreeRow(level, opts) {
   return row;
 }
 
-function setLeftMode(mode, opts) {
-  if (!['draw', 'project', 'layers', 'components'].includes(mode)) mode = 'draw';
+function setLeftMode(mode) {
+  if (!['draw', 'project', 'layers', 'components'].includes(mode)) mode = 'layers';
   leftMode = mode;
   $$('.mode-btn').forEach(b => {
     const on = b.dataset.left === mode;
     b.classList.toggle('active', on);
-    b.setAttribute('aria-selected', String(on));
+    b.setAttribute('aria-pressed', String(on));
   });
   ['draw', 'project', 'layers', 'components'].forEach(k => {
     const v = $('#left' + k.charAt(0).toUpperCase() + k.slice(1));
@@ -259,21 +272,9 @@ function setLeftMode(mode, opts) {
 }
 $$('.mode-btn').forEach(b => b.addEventListener('click', () => setLeftMode(b.dataset.left)));
 
-/* renderFrameTabs 保留给旧调用点: 帧现在在工程树内 */
-function renderFrameTabs() { renderProjects(); }
-
 /* ============ 工程树 ============ */
 function projectDisplayName(rec) {
   return rec && rec.name ? rec.name : '未命名工程';
-}
-function layerCountOfProject(project) {
-  const layers = new Set();
-  if (project && project.frames) {
-    for (const fn of Object.keys(project.frames)) {
-      for (const f of project.frames[fn] || []) layers.add(f.layer | 0);
-    }
-  }
-  return layers.size;
 }
 function renderProjects() {
   const box = $('#projectList');
@@ -283,14 +284,23 @@ function renderProjects() {
   const activeId = store ? store.activeId() : null;
   $('#projectCount').textContent = String(list.length);
   const current = list.find(p => p.id === activeId);
+  /* 徽标用内存里的当前工程实时计数：新建帧后 localStorage 还是防抖前的旧值，
+   * 之前要切一次侧栏 tab 才会刷新。 */
+  const liveFrames = () => {
+    const project = Model.s.project;
+    if (!project || !project.frames) return { frames: 0, figures: 0 };
+    const names = Object.keys(project.frames);
+    return { frames: names.length, figures: names.reduce((sum, name) => sum + (project.frames[name] || []).length, 0) };
+  };
+  const live = current ? liveFrames() : null;
   const chip = $('#projectChip');
   if (chip) {
-    chip.textContent = current ? projectDisplayName(current) : '未命名工程';
-    chip.title = current ? `当前工程 · ${current.frames} 帧 / ${current.figures} 图 · 点击打开工程树` : '当前工程';
+    $('#projectName').textContent = current ? projectDisplayName(current) : '未命名工程';
+    chip.title = current ? `当前工程 · ${live.frames} 帧 / ${live.figures} 图 · 点击打开工程菜单` : '当前工程';
   }
   box.innerHTML = '';
   if (!list.length) {
-    box.innerHTML = '<p class="tree-empty">暂无工程，点击“+ 工程”新建或从顶部导入工程。</p>';
+    box.innerHTML = '<p class="tree-empty">暂无工程，从工程菜单新建或导入。</p>';
     return;
   }
   if (!projectTreeInit) {
@@ -299,9 +309,11 @@ function renderProjects() {
   }
   for (const rec of list) {
     const full = store.get(rec.id);
-    const project = full && full.project;
-    const frames = project && project.frames ? Object.keys(project.frames) : [];
     const isActive = rec.id === activeId;
+    const project = isActive ? Model.s.project : full && full.project;
+    const frames = project && project.frames ? Object.keys(project.frames) : [];
+    const figureTotal = project && project.frames
+      ? frames.reduce((sum, name) => sum + (project.frames[name] || []).length, 0) : 0;
     const expanded = openProjects.has(rec.id);
     const row = makeTreeRow(0, {
       kind: 'project',
@@ -309,9 +321,9 @@ function renderProjects() {
       twisty: expanded,
       icon: expanded ? TREE_ICONS.folderOpen : TREE_ICONS.folder,
       label: projectDisplayName(rec),
-      badge: `${rec.frames}帧`,
+      badge: `${frames.length}帧`,
       active: isActive,
-      title: `${projectDisplayName(rec)}\n${rec.frames} 帧 · ${rec.figures} 图\n双击重命名`,
+      title: `${projectDisplayName(rec)}\n${frames.length} 帧 · ${figureTotal} 图\n双击重命名`,
       onToggle: () => { toggleSet(openProjects, rec.id); renderProjects(); },
       onClick: () => {
         treeFocus = { kind: 'project', projectId: rec.id };
@@ -385,48 +397,6 @@ function renderProjects() {
         box.appendChild(fr);
       }
     }
-    const bindings = project && project.frames
-      ? Object.values(project.frames).reduce((a, fs) => a + (fs || []).filter(f => f.dyn && f.dyn.enabled).length, 0)
-      : 0;
-    box.appendChild(makeTreeRow(1, {
-      kind: 'folder',
-      icon: TREE_ICONS.file,
-      label: 'C 代码',
-      badge: project && project.codeFiles ? '自定义' : '生成',
-      title: '在工程内查看 / 编辑 / 保存生成的 C 代码',
-      onClick: () => {
-        if (rec.id !== activeId && !Model.openProject(rec.id)) return;
-        openProjects.add(rec.id);
-        openCProjectEditor();
-      },
-    }));
-    {
-      const states = (project && project.cLogic && project.cLogic.fields) || [];
-      box.appendChild(makeTreeRow(1, {
-        kind: 'folder',
-        icon: TREE_ICONS.comp,
-        label: 'C 状态',
-        badge: states.length ? states.length + '项' : '手动',
-        title: '选择导入 C 代码/ELF 里的实际模式，或手动补状态',
-        onClick: () => {
-          if (rec.id !== activeId && !Model.openProject(rec.id)) return;
-          openProjects.add(rec.id);
-          openCLogicModal();
-        },
-      }));
-    }
-    box.appendChild(makeTreeRow(1, {
-      kind: 'folder',
-      icon: TREE_ICONS.comp,
-      label: '动态逻辑',
-      badge: bindings ? bindings + '绑定' : '未绑定',
-      title: '编辑动态信号、绑定与播放联动',
-      onClick: () => {
-        if (rec.id !== activeId && !Model.openProject(rec.id)) return;
-        openProjects.add(rec.id);
-        openLogicModal();
-      },
-    }));
   }
 }
 function beginProjectRename(row, rec) {
@@ -497,18 +467,6 @@ function renameFocusedTree() {
   }
   return false;
 }
-function newProjectUI() {
-  const rec = Model.newProject();
-  openProjects.add(rec.id); openFrames.add(rec.id);
-  setLeftMode('project');
-  View.fit();
-  renderProjects();
-  renderFigList();
-  renderMeta();
-  toast(`已新建工程「${rec.name}」`, 'info');
-}
-$('#btnNewProject')?.addEventListener('click', newProjectUI);
-$('#btnNewProjectTree')?.addEventListener('click', newProjectUI);
 $('#btnCopyProject')?.addEventListener('click', () => {
   const id = ProjectStore.activeId();
   if (!id) return;
@@ -527,28 +485,81 @@ function presetDefaultParams(preset) {
   for (const p of preset.params || []) params[p.key] = p.def;
   return params;
 }
-function buildTemplate(kind) {
+function buildTemplate(kind, starter = false) {
+  const power = RMU.Dynamic.DEFAULT_SIGNALS.find(signal => signal.id === 'power');
+  const motor = { id: 'motor_on', name: '电机状态', min: 0, max: 1, wave: 'step', steps: [0, 1], period: 4,
+    stepLabels: { 0: '停', 1: '转' }, source: '综合指示：0x0201 shooter_output 允许位 + 摩擦轮/拨弹盘状态；开源框架常用 friction_mode/load_mode 命令枚举，真实 HUD 拆成 FRIC/FEED 两灯' };
+  const infantry = {
+    name: '步兵基础 HUD', robotId: 3,
+    presets: ['crosshair', 'hp-bar', 'power-bar', 'heat-bar', 'ammo-count', 'friction-switch', 'fire-rate', 'bullet-speed', 'spin-indicator'],
+    overrides: {
+      'power-bar': { params: { max: power.max, signal: power.id }, signals: [power] },
+      'friction-switch': { params: { x: 1120, y: 906, label: 'MOTOR', signal: motor.id }, signals: [motor] },
+      'fire-rate': { params: { x: 1590, y: 384 } },
+      'bullet-speed': { params: { x: 1680, y: 517, r: 42 } },
+      'spin-indicator': { params: { x: 330, y: 460, r: 28, color: 'green' } },
+    },
+  };
   const cfg = {
-    infantry: { name: '步兵基础 HUD', presets: ['crosshair', 'hp-bar', 'power-bar', 'heat-bar', 'ammo-count'] },
-    sentry: { name: '哨兵基础 HUD', presets: ['crosshair', 'hp-bar', 'power-bar', 'autoaim-light', 'heat-ring'] },
+    infantry,
+    studio: {
+      ...infantry, name: '步兵 HUD 示例', frame: '主界面',
+      overrides: {
+        'crosshair': { params: { size: 61, gap: 19, width: 4, color: 'cyan' } },
+        'hp-bar': { params: { x: 130, y: 827, w: 305, h: 14, color: 'green' } },
+        'heat-bar': { params: { x: 130, y: 210, w: 347, h: 13 } },
+        'power-bar': { ...infantry.overrides['power-bar'], params: { ...infantry.overrides['power-bar'].params, x: 1294, y: 211, w: 356 } },
+        'ammo-count': { params: { x: 1622, y: 849, count: 50, color: 'cyan' } },
+        'friction-switch': { ...infantry.overrides['friction-switch'], params: { x: 1305, y: 303, r: 12, label: 'MOTOR', signal: motor.id } },
+        'fire-rate': { params: { x: 1568, y: 546 } },
+        'bullet-speed': { params: { x: 1645, y: 706, r: 40 } },
+        'spin-indicator': { params: { x: 268, y: 425, r: 28, color: 'green' } },
+      },
+    },
+    sentry: { name: '哨兵基础 HUD', robotId: 7, presets: ['crosshair', 'hp-bar', 'power-bar', 'autoaim-light', 'heat-ring'] },
     blank: { name: '未命名工程', presets: [] },
   }[kind] || { name: '未命名工程', presets: [] };
-  Model.newProject(cfg.name);
+  Workbench.activate('design');
+  const record = (starter && Model.currentProject()) || Model.newProject(cfg.name);
+  if (starter) Model.renameProject(record.id, cfg.name);
+  if (cfg.frame) Model.renameFrame(Model.cur(), cfg.frame);
+  openProjects.add(record.id);
+  openFrames.add(record.id);
+  if (cfg.robotId) Model.setRobotId(cfg.robotId);
   for (const id of cfg.presets) {
     const preset = (RMU.PRESETS || []).find(p => p.id === id);
     if (!preset) continue;
-    Model.insertFigures(preset.build(presetDefaultParams(preset)));
-    if (preset.signals && RMU.Dynamic) RMU.Dynamic.merge(Model.s.project, preset.signals);
+    const override = cfg.overrides?.[id];
+    const figures = preset.build({ ...presetDefaultParams(preset), ...override?.params });
+    if (starter && figures[0]) figures[0].label = preset.name;
+    if (starter && id === 'power-bar') {
+      const fill = figures.find(figure => figure.dyn?.effect === 'x2');
+      if (fill) fill.label = '功率条填充';
+    }
+    Model.insertFigures(figures);
+    const signals = override?.signals ?? preset.signals;
+    if (signals) RMU.Dynamic.merge(Model.s.project, signals);
   }
   Model.scheduleSave();
   Model.emit({ meta: true, changed: true });
-  setLeftMode('project');
+  setLeftMode(starter ? 'layers' : 'project');
   renderProjects();
   renderFigList();
   renderMeta();
   View.fit();
   closeModal('#modalTemplate');
-  toast(`已从模板新建「${cfg.name}」`, 'info');
+  if (starter) {
+    const fill = Model.curFigs().find(figure => figure.dyn?.signal === 'power' && figure.dyn.effect === 'x2');
+    if (fill) {
+      openLayers.add(fill.layer);
+      Model.select([fill.name]);
+    }
+    Model._history.length = 0;
+    Model.saveNow();
+    renderHistoryButtons();
+  } else {
+    toast(`已从模板新建「${cfg.name}」`, 'info');
+  }
 }
 $('#btnTemplateProject')?.addEventListener('click', () => openModal('#modalTemplate'));
 document.querySelectorAll('#modalTemplate [data-tpl]').forEach(btn => {
@@ -564,8 +575,10 @@ $('#btnSaveNow')?.addEventListener('click', () => {
   renderProjects();
   toast('工程已保存到浏览器', 'info');
 });
-$('#projectChip')?.addEventListener('click', () => {
+$('#btnProjectTree').addEventListener('click', () => {
+  Workbench.activate('design');
   setLeftMode('project');
+  if ($('#toggleStudioLayers').offsetWidth) setStudioRail('layers');
   requestAnimationFrame(() => {
     const active = document.querySelector('#projectList .tree-row.selected');
     if (active) {
@@ -598,7 +611,9 @@ window.addEventListener('beforeunload', () => Model.saveNow());
 function renderFigList() {
   const box = $('#figList');
   if (!box) return;
-  const figs = Model.curFigs();
+  const all = Model.curFigs();
+  const filter = $('#layerRoleFilter')?.value || '';
+  const figs = filter ? all.filter(f => RMU.figureRole(f) === filter) : all;
   const countTag = $('#figCountTag');
   const byLayer = {};
   for (const f of figs) (byLayer[f.layer] = byLayer[f.layer] || []).push(f);
@@ -606,7 +621,7 @@ function renderFigList() {
   if (countTag) countTag.textContent = String(layerKeys.length);
   if (layerAnchor && !figs.some(f => f.name === layerAnchor)) layerAnchor = null;
   if (!figs.length) {
-    box.innerHTML = '<p class="tree-empty">本帧暂无图形。切到“组件”插入，或在“绘制”中画图。</p>';
+    box.innerHTML = '<p class="tree-empty">' + (filter ? '当前帧没有匹配图形。' : '从画布工具栏绘制，或打开组件库。') + '</p>';
     return;
   }
   if (!openLayers.size) openLayers.add(Number(layerKeys[0]));
@@ -623,9 +638,8 @@ function renderFigList() {
       kind: 'layer',
       twisty: isOpen,
       icon: isOpen ? TREE_ICONS.folderOpen : TREE_ICONS.folder,
-      label: 'LAYER ' + l,
-      badge: `${layerFigs.length}/7`,
-      badgeClass: layerFigs.length > 7 ? 'warn' : '',
+      label: '图层 ' + l,
+      badge: String(layerFigs.length),
       title: `图层 ${l} · ${layerFigs.length} 个图形\n点击选中整层，三角形展开/折叠，拖动图形到这里可改层`,
       onToggle: () => { toggleSet(openLayers, layer); renderFigList(); },
       onClick: e => {
@@ -660,17 +674,39 @@ function renderFigList() {
     });
     box.appendChild(layerRow);
     if (!isOpen) continue;
+    const groups = new Map();
     for (const f of layerFigs) {
+      if (!f._group) continue;
+      if (!groups.has(f._group)) groups.set(f._group, []);
+      groups.get(f._group).push(f);
+    }
+    const rendered = new Set();
+    for (const f of layerFigs) {
+      const members = groups.get(f._group);
+      const grouped = members && members.length > 1;
+      if (grouped && !rendered.has(f._group)) {
+        rendered.add(f._group);
+        box.appendChild(makeTreeRow(1, {
+          kind: 'folder', icon: TREE_ICONS.folder,
+          label: '编组 ' + (f.label || f.name),
+          badge: String(members.length),
+          onClick: event => {
+            const names = all.filter(item => item._group === f._group).map(item => item.name);
+            if (event.shiftKey) Model.addSelection(names);
+            else Model.select(names, event.ctrlKey || event.metaKey);
+          },
+        }));
+      }
       const dispName = f.label && f.label !== f.name ? f.label : f.name;
       const role = RMU.figureRole(f);
-      const row = makeTreeRow(1, {
+      const row = makeTreeRow(grouped ? 2 : 1, {
         kind: 'figure',
         icon: figIcon(f.type),
         label: dispName,
-        badge: (role === 'dynamic' ? '动 ' : '静 ') + RMU.FIG_LABELS[f.type],
+        badge: (role === 'dynamic' ? '动 ' : '静 ') + RMU.authorFigureLabel(f),
         active: Model.s.selected.includes(f.name),
         title: [f.label ? `${f.label} · 协议名 ${f.name}` : f.name,
-          role === 'dynamic' ? '动态：init 发一次 ADD，之后按名字 CHANGE' : '静态：只发一次 ADD，运行期不变',
+          role === 'dynamic' ? '动态：使用运行库和信号绑定' : '静态：保留设计值',
           f.note].filter(Boolean).join('\n'),
         onClick: e => {
           const ctrl = e.ctrlKey || e.metaKey;
@@ -688,13 +724,30 @@ function renderFigList() {
           layerAnchor = f.name;
         },
         onDblClick: () => {
+          if (f.hidden || f.locked) return;
           Model.select([f.name]);
           if (f.type === 'text') openInlineText(f);
           else { rebuildPropPanel(); focusPropField((f.type === 'int' || f.type === 'float') ? 'value' : 'x'); }
         },
       });
       row.dataset.name = f.name;
-      row.draggable = !View.runtime;
+      row.classList.toggle('tree-object-hidden', !!f.hidden);
+      row.draggable = !View.runtime && !f.locked && !f.hidden;
+      for (const [field, title, off, on] of [
+        ['hidden', '切换可见性', '显', '隐'], ['locked', '切换锁定', '开', '锁'],
+      ]) {
+        const button = el('button', 'tree-action', f[field] ? on : off);
+        button.type = 'button';
+        button.dataset.flag = field;
+        button.title = title;
+        button.setAttribute('aria-label', title + ' ' + dispName);
+        button.setAttribute('aria-pressed', String(!!f[field]));
+        button.addEventListener('click', event => {
+          event.stopPropagation();
+          Model.setFigureFlags([f.name], { [field]: !f[field] });
+        });
+        row.appendChild(button);
+      }
       row.addEventListener('dragstart', e => {
         const selected = new Set(Model.s.selected);
         let names;
@@ -716,36 +769,19 @@ function renderFigList() {
   }
 }
 
-/* ============ 队伍 / 机器人 ============ */
-function renderCredit() {
-  const meta = Model.s.project.meta || {};
-  const team = String(meta.teamName || '').trim();
-  const source = String(meta.source || '').trim();
-  const note = String(meta.note || '').trim();
-  const primary = team || source;
-  const hasCredit = !!(team || source || note);
-  const btn = $('#btnCredit');
-  if (btn) {
-    btn.textContent = primary || (note ? '已添加署名' : 'UI 绘制仿真器');
-    btn.classList.toggle('has-credit', hasCredit);
-    btn.title = hasCredit
-      ? [team && `战队：${team}`, source && `来源：${source}`, note && `备注：${note}`, '点击编辑署名'].filter(Boolean).join('\n')
-      : '设置工程署名 / 来源…';
-  }
-  const box = $('#presetSource');
-  if (box) {
-    box.hidden = !hasCredit;
-    box.innerHTML = '';
-    if (hasCredit) {
-      const lab = document.createElement('span');
-      lab.textContent = primary ? '工程来源' : '工程备注';
-      const name = document.createElement('b');
-      name.textContent = primary || note;
-      box.append(lab, name);
-      box.title = [team, source, note].filter(Boolean).join('\n') + '\n点击编辑署名';
-    }
-  }
+$('#layerRoleFilter')?.addEventListener('change', renderFigList);
+
+/* 选中变化时把图层树滚到可见位置：新建/粘贴的图元会落在展开后的图层里，
+ * 之前选中在视口外只能看到检查器，图层树不动。 */
+function revealSelectedLayerRow() {
+  const box = $('#figList');
+  const name = Model.s.selected[0];
+  if (!box || !name) return;
+  const row = [...box.querySelectorAll('.tree-row[data-name]')].find(r => r.dataset.name === name);
+  if (row) row.scrollIntoView({ block: 'nearest' });
 }
+
+/* ============ 队伍 / 机器人 ============ */
 function robotTypeOf(id) {
   return RMU.ROBOT_IDS.find(r => r.id === id) || RMU.ROBOT_IDS[0];
 }
@@ -790,7 +826,6 @@ function closeRobotMenu(refocus) {
 }
 function renderMeta() {
   renderRobotPicker();
-  renderCredit();
 }
 function openCreditModal() {
   const meta = Model.s.project.meta || {};
@@ -800,9 +835,7 @@ function openCreditModal() {
   openModal('#modalCredit');
   setTimeout(() => $('#creditTeam').focus(), 60);
 }
-$('#btnCredit').addEventListener('click', openCreditModal);
-$('#btnCreditMenu').addEventListener('click', () => { hideExportMenu(); openCreditModal(); });
-$('#presetSource').addEventListener('click', openCreditModal);
+$('#btnCreditMenu').addEventListener('click', openCreditModal);
 $('#creditSave').addEventListener('click', () => {
   Model.setMeta({
     teamName: $('#creditTeam').value,
@@ -833,6 +866,7 @@ function renderLogicRows() {
     const row = el('div', 'logic-row');
     row.dataset.id = sig.id;
     const name = el('input'); name.className = 'logic-input logic-name'; name.value = sig.name; name.maxLength = 32;
+    if (sig.source) name.title = '真实来源：' + sig.source;
     const min = el('input'); min.className = 'logic-input'; min.type = 'number'; min.value = sig.min; min.step = '1';
     const max = el('input'); max.className = 'logic-input'; max.type = 'number'; max.value = sig.max; max.step = '1';
     const period = el('input'); period.className = 'logic-input'; period.type = 'number'; period.value = sig.period; period.min = '0.2'; period.step = '0.1';
@@ -851,7 +885,10 @@ function renderLogicRows() {
     steps.className = 'logic-input logic-steps';
     steps.value = Array.isArray(sig.steps) ? sig.steps.join(',') : '';
     steps.placeholder = '0,1,2';
-    steps.title = 'step 波形的循环状态值，逗号分隔';
+    steps.title = 'step 波形的循环状态值，逗号分隔' +
+      (sig.stepLabels && Object.keys(sig.stepLabels).length
+        ? '；标签：' + Object.entries(sig.stepLabels).map(([v, l]) => `${v}=${l}`).join(' ')
+        : '');
     const ov = el('input');
     ov.className = 'logic-input logic-override';
     ov.type = 'number';
@@ -886,6 +923,13 @@ function applyLogicFromDraft() {
   const oldSignals = (Model.s.project.dynamic && Model.s.project.dynamic.signals) || [];
   const signals = rows.map(row => {
     const old = oldSignals.find(s => s.id === row.dataset.id) || {};
+    const steps = String(row.children[6].value || '').split(',').map(v => Number(v.trim())).filter(v => Number.isFinite(v)).slice(0, 16);
+    /* 步值标签(关/开、常规/低速/高速)是信号的显示语义，保存波形时不能丢。
+     * 只保留仍在步值列表里的标签；步值改了名称自动失效。 */
+    const stepLabels = Object.fromEntries(steps.flatMap(value => {
+      const label = old.stepLabels && Object.hasOwn(old.stepLabels, value) ? String(old.stepLabels[value]).slice(0, 32) : '';
+      return label ? [[value, label]] : [];
+    }));
     return {
       id: row.dataset.id,
       name: (row.querySelector('.logic-name').value || row.dataset.id).trim().slice(0, 32),
@@ -895,7 +939,9 @@ function applyLogicFromDraft() {
       wave: row.querySelector('.logic-wave').value,
       phase: typeof old.phase === 'number' ? old.phase : 0,
       unit: (row.children[5].value || '').trim().slice(0, 12),
-      steps: String(row.children[6].value || '').split(',').map(v => Number(v.trim())).filter(v => Number.isFinite(v)).slice(0, 16),
+      steps,
+      ...(Object.keys(stepLabels).length ? { stepLabels } : {}),
+      ...(old.source ? { source: old.source } : {}),
     };
   });
   const overrides = {};
@@ -926,11 +972,15 @@ $('#logicSave')?.addEventListener('click', () => {
   toast(`动态逻辑已保存 · ${n} 个信号`, 'info');
   rebuildPropPanel();
 });
+$('#openLogic').addEventListener('click', openLogicModal);
+$('#openCLogic').addEventListener('click', openCLogicModal);
 $('#logicPlay')?.addEventListener('click', () => {
   const n = applyLogicFromDraft();
   closeModal('#modalLogic');
   toast(`已保存 ${n} 个信号，开始动态仿真`, 'info');
-  Runner.playDynamic();
+  Workbench.activate('preview');
+  $('#previewSelect').value = 'design';
+  $('#previewSelect').dispatchEvent(new Event('change'));
 });
 
 /* ---- C 状态模拟: 选择导入 C 里的 app.* 模式 ---- */
@@ -1052,7 +1102,7 @@ function renderManualControls() {
   for (const f of figs) {
     const op = document.createElement('option');
     op.value = f.name;
-    const label = (RMU.FIG_LABELS && RMU.FIG_LABELS[f.type]) || f.type;
+    const label = (RMU.FIG_LABELS && RMU.authorFigureLabel(f)) || f.type;
     op.textContent = `${f.name} · ${label}${f.type === 'text' ? ' · ' + String(f.text || '').slice(0, 8) : ''}`;
     figSel.appendChild(op);
   }
@@ -1293,7 +1343,6 @@ $('#componentFile')?.addEventListener('change', async e => {
   const files = [...(e.target.files || [])];
   if (!files.length) return;
   e.target.value = '';
-  if (Runner.playing) Runner.stop();
   try {
     const cFiles = files.filter(f => /\.(c|h)$/i.test(f.name));
     const elfFiles = files.filter(f => /\.(elf|axf|out)$/i.test(f.name));
@@ -1354,9 +1403,22 @@ document.addEventListener('click', e => {
 
 /* ============ 工具 ============ */
 function renderTools() {
-  $$('#leftDraw .tool-btn[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === Model.s.tool));
+  let inMenu = false;
+  for (const button of toolButtons) {
+    const active = button.dataset.tool === Model.s.tool;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+    if (active && button.closest('#studioMoreTools')) inMenu = true;
+  }
+  $('#studioMoreTools').toggleAttribute('data-active-tool', inMenu);
 }
-$$('#leftDraw .tool-btn[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+const toolButtons = $$('#leftDraw .tool-btn[data-tool], #studioDock .tool-btn[data-tool]');
+for (const button of toolButtons) {
+  button.addEventListener('click', () => {
+    setTool(button.dataset.tool);
+    if (button.closest('#studioMoreTools')) $('#studioMoreTools').open = false;
+  });
+}
 function setTool(t) {
   Model.s.tool = t;
   View.setTool(t);
@@ -1371,17 +1433,6 @@ function transformSelection(op, label) {
   if (res.warnings && res.warnings.length) toast(res.warnings[0], 'warn');
   else toast(`${label} · ${res.count} 个图形`, 'info');
 }
-function renderTransformButtons() {
-  const on = Model.s.selected.length > 0;
-  $$('#transformGrid [data-transform]').forEach(b => { b.disabled = !on; });
-}
-$$('#transformGrid [data-transform]').forEach(b => b.addEventListener('click', () => {
-  const kind = b.dataset.transform;
-  if (kind === 'rotate-left') transformSelection({ type: 'rotate', deg: -90 }, '逆时针旋转 90°');
-  else if (kind === 'rotate-right') transformSelection({ type: 'rotate', deg: 90 }, '顺时针旋转 90°');
-  else if (kind === 'flip-h') transformSelection({ type: 'flip', axis: 'h' }, '水平翻转');
-  else if (kind === 'flip-v') transformSelection({ type: 'flip', axis: 'v' }, '垂直翻转');
-}));
 function renderDrawColors() {
   const box = $('#drawColors');
   if (!box) return;
@@ -1487,24 +1538,20 @@ function renderPresets() {
   const box = $('#presetList');
   box.innerHTML = '';
   const groups = allPresetGroups();
-  if (!(RMU.sharedComponents || []).length) {
-    box.appendChild(el('p', 'shared-empty', '公共共享库为空；分享组件会直接保存到当前工程，不需要 GitHub。公共库只是可选的社区分享'));
-  }
-  const customCount = RMU.customPresets.list().length;
-  const sharedCount = (RMU.sharedComponents || []).length;
-  const projectCount = Array.isArray(Model.s.project.components) ? Model.s.project.components.length : 0;
-  $('#presetCount').textContent = String(RMU.PRESETS.length + projectCount + customCount + sharedCount);
-  let gi = 0, opened = false;
-  for (const g of Object.keys(groups)) {
+  const query = $('#componentSearch').value.trim().toLocaleLowerCase();
+  let count = 0;
+  let opened = false;
+  for (const [g, members] of Object.entries(groups)) {
+    const matches = members.filter(preset => !query || [g, preset.name, preset.desc, preset.team].some(value =>
+      String(value || '').toLocaleLowerCase().includes(query)));
+    if (!matches.length) continue;
+    count += matches.length;
     const det = document.createElement('details');
     det.className = 'preset-group';
-    if (!opened && groups[g].length) { det.open = true; opened = true; }
-    const sum = el('summary', 'preset-group-title', `<span>${g}</span><i>${groups[g].length}</i>`);
+    if (!opened || query) { det.open = true; opened = true; }
+    const sum = el('summary', 'preset-group-title', `<span>${g}</span><i>${matches.length}</i>`);
     det.appendChild(sum);
-    if (!groups[g].length) {
-      det.appendChild(el('p', 'tree-empty', g === '战队预设' ? '暂无战队预设 · 分享组件时选择「战队预设」即可加入' : '暂无组件'));
-    }
-    groups[g].forEach((p) => {
+    matches.forEach(p => {
       const item = el('button', 'preset-item');
       item.type = 'button';
       const o = p.origin;
@@ -1533,13 +1580,11 @@ function renderPresets() {
       requestAnimationFrame(() => renderPresetThumb(item.querySelector('canvas'), p));
     });
     box.appendChild(det);
-    gi++;
   }
-  if (!opened) {
-    const first = box.querySelector('.preset-group');
-    if (first) first.open = true;
-  }
+  $('#presetCount').textContent = String(count);
+  if (!count) box.appendChild(el('p', 'tree-empty', '没有匹配的组件。'));
 }
+$('#componentSearch').addEventListener('input', renderPresets);
 let presetModalCtx = null;
 function openPresetModal(p) {
   presetModalCtx = { preset: p, params: {} };
@@ -1638,9 +1683,6 @@ function openPresetModal(p) {
     toast(p.analysis
       ? `已套用「${p.name}」${figs.length} 个对象 · 按功能分组，Ctrl+Z 可撤销`
       : `已插入「${p.name}」(${figs.length} 个图形)`);
-    if (p.demo) {
-      confirmBoxWithDemo(p, figs);
-    }
   });
   actions.appendChild(cancel); actions.appendChild(ok);
   body.appendChild(actions);
@@ -1652,12 +1694,6 @@ function openPresetModal(p) {
     const analysis = body.querySelector('.preset-analysis');
     if (analysis) analysis.scrollTop = 0;
   }
-}
-function confirmBoxWithDemo(p, figs) {
-  /* 插入后询问是否演示动画: 用 toast 替代打断, 直接自动演示 */
-  const steps = p.demo(figs);
-  if (steps.length) toast(`插入完成 · 1s 后演示「${p.name}」动画`, 'info');
-  setTimeout(() => Runner.playSteps(steps, figs, { loop: Runner._loop, speed: Runner._speed, unit: '步' }), 1000);
 }
 function colorSelect(def) {
   const sel = document.createElement('select');
@@ -1700,13 +1736,17 @@ function rebuildPropPanel() {
     $('#propTarget').textContent = sel.length ? `${sel.length} 个图形${groupSelected ? '(整组)' : ''}` : '未选中';
     panel.innerHTML = sel.length
       ? `<div class="prop-actions">
+           <button class="btn btn-sm" id="ppGroup">编组</button>
+           <button class="btn btn-sm" id="ppUngroup">解组</button>
            <button class="btn btn-sm" id="ppDup">复制副本</button>
            <button class="btn btn-sm btn-danger" id="ppDel">删除</button>
          </div>
          <div class="prop-section"><span class="panel-sub">颜色(应用到全部)</span><div class="color-swatches" id="ppColors"></div></div>
-         ${groupSelected ? '<p class="prop-placeholder">已选中整个组件。双击其中元素可单独编辑。</p>' : '<p class="prop-placeholder">多选时仅支持 颜色 / 删除 / 复制。坐标请选中单个图形。</p>'}`
+         ${groupSelected ? '<p class="prop-placeholder">已选中整个组件。双击其中元素可单独编辑。</p>' : '<p class="prop-placeholder">选中单个图形可编辑精确坐标。</p>'}`
       : '<p class="prop-placeholder">选中图形后在此编辑协议字段。<br>拖拽画布手柄可实时调整端点 / 半径 / 角度。</p>';
     if (sel.length) {
+      $('#ppGroup').addEventListener('click', () => Model.groupSelected(true));
+      $('#ppUngroup').addEventListener('click', () => Model.groupSelected(false));
       $('#ppDup').addEventListener('click', () => Model.duplicateSelected());
       $('#ppDel').addEventListener('click', () => Model.removeFigures(Model.s.selected));
       buildSwatches($('#ppColors'), () => Model.getFigure(sel[0]) && Model.getFigure(sel[0]).color, key => {
@@ -1718,7 +1758,7 @@ function rebuildPropPanel() {
   }
   const f = Model.getFigure(sel[0]);
   if (!f) { panel.innerHTML = ''; return; }
-  $('#propTarget').textContent = `${f.name} · ${RMU.FIG_LABELS[f.type]}${f.label && f.label !== f.name ? ' · ' + f.label : ''}`;
+  $('#propTarget').textContent = `${f.name} · ${RMU.authorFigureLabel(f)}${f.label && f.label !== f.name ? ' · ' + f.label : ''}`;
   panel.innerHTML = '';
   propSessionUndoPushed = false;
 
@@ -1739,6 +1779,15 @@ function rebuildPropPanel() {
     panel.appendChild(row);
   }
   if (f.note) panel.appendChild(el('p', 'prop-note', esc(f.note)));
+  const stacking = el('div', 'prop-actions');
+  for (const [direction, label] of [['front','置于层顶'], ['back','置于层底']]) {
+    const button = el('button', 'btn btn-sm', label);
+    button.type = 'button';
+    button.addEventListener('click', () => Model.moveInLayer([f.name], direction));
+    stacking.appendChild(button);
+  }
+  panel.appendChild(stacking);
+  panel.appendChild(numField('显示名称', f.label || '', 'text', 48, v => commitProp(f.name, 'label', v), 'label'));
   if (RMU.Dynamic) panel.appendChild(buildDynSection(f));
   panel.appendChild(numField('名称(3字节 ASCII)', f.name, 'text', 3, v => commitProp(f.name, 'name', v), 'name'));
 
@@ -1748,8 +1797,8 @@ function rebuildPropPanel() {
     row.appendChild(el('span', null, '运行行为'));
     const pick = el('select');
     pick.dataset.propField = 'role';
-    pick.innerHTML = '<option value="static">静态 · 只发一次 ADD</option>'
-      + '<option value="dynamic">动态 · 按名 CHANGE</option>';
+    pick.innerHTML = '<option value="static">静态 · 使用设计值</option>'
+      + '<option value="dynamic">动态 · 由信号更新</option>';
     pick.value = RMU.figureRole(f);
     pick.addEventListener('change', () => commitProp(f.name, 'role', pick.value));
     row.appendChild(pick);
@@ -1766,7 +1815,7 @@ function rebuildPropPanel() {
   for (const [key, label] of fields) {
     panel.appendChild(numField(label, f[key], key === 'value' && f.type !== 'int' ? 'float' : 'number', key === 'a0' || key === 'a1' ? 0 : null, v => {
       let vv = v;
-      if (key === 'x' || key === 'y' || key === 'x2' || key === 'y2' || key === 'r' || key === 'rx' || key === 'ry') vv = Math.max(0, Math.min(L.coordMax, v|0));
+      if (key === 'x' || key === 'y' || key === 'x2' || key === 'y2' || key === 'r' || key === 'rx' || key === 'ry') vv = Math.max(0, Math.min(key === 'r' ? L.radiusMax : L.coordMax, v|0));
       if (key === 'width') vv = Math.max(1, Math.min(L.widthMax, v|0));
       if (key === 'fontSize') vv = Math.max(1, Math.min(L.fontSizeMax, v|0));
       if (key === 'a0' || key === 'a1') vv = ((v|0) % 360 + 360) % 360;
@@ -1786,7 +1835,7 @@ function rebuildPropPanel() {
     panel.appendChild(numField('定宽 (字符, 0=不定宽)', f.padTo || 0, 'number', 2,
       v => commitProp(f.name, 'padTo', Math.max(0, Math.min(L.textMax, v | 0))), 'padTo'));
     if (RMU.figureRole(f) === 'dynamic') {
-      panel.appendChild(el('p', 'prop-placeholder', '动态字符靠 CHANGE 覆盖：长度必须和旧串一致，否则会残留旧字符。定宽就是在末尾补空格。'));
+      panel.appendChild(el('p', 'prop-placeholder', '定宽文字会补空格。联调可选择旧客户端的 CHANGE 行为进行对照。'));
     }
   }
 
@@ -1863,6 +1912,11 @@ function buildDynSection(f) {
   const sigRow = el('div', 'field');
   sigRow.appendChild(el('span', null, '信号'));
   const sigSel = el('select', 'select');
+  if (!sigs.some(s => s.id === d.signal)) {
+    const missing = new Option(d.signal ? `信号缺失 · ${d.signal}` : '选择信号…', d.signal);
+    missing.disabled = true;
+    sigSel.appendChild(missing);
+  }
   for (const s of sigs) {
     const o = document.createElement('option');
     o.value = s.id;
@@ -1953,6 +2007,10 @@ function buildDynSection(f) {
 
   if (d.effect === 'state') {
     const cmap = d.colorMap || {};
+    const signal = sigs.find(s => s.id === d.signal) || null;
+    /* 档位信号的步值决定可固定哪些状态：小陀螺 0/1/2、发射档 0..3 ……
+     * 不再写死成「关/开」，否则三档信号永远选不到第三档。 */
+    const steps = signal && Array.isArray(signal.steps) && signal.steps.length ? signal.steps : [d.min, d.max];
     const colorSuffix = val => {
       const key = cmap[String(val)];
       if (!key) return '';
@@ -1960,14 +2018,18 @@ function buildDynSection(f) {
       const c = RMU.COLORS.find(x => x.key === key);
       return ' / ' + (c ? c.label.replace('色', '') : key);
     };
+    const stateLabel = val => {
+      const key = String(val);
+      if (signal && signal.stepLabels && Object.hasOwn(signal.stepLabels, key)) return signal.stepLabels[key];
+      if (d.textMap && Object.hasOwn(d.textMap, key) && d.textMap[key]) return d.textMap[key];
+      if (val === 0) return '关';
+      if (val === 1) return '开';
+      return '值 ' + val;
+    };
     const stateRow = el('div', 'field state-row');
     stateRow.appendChild(el('span', null, '状态'));
     const stateBtns = el('div', 'state-btns');
-    const b0 = el('button', 'btn btn-sm btn-toggle', '关' + colorSuffix(0)); b0.type = 'button';
-    const b1 = el('button', 'btn btn-sm btn-toggle', '开' + colorSuffix(1)); b1.type = 'button';
-    const follow = el('button', 'btn btn-sm btn-toggle', '自动'); follow.type = 'button';
-    follow.title = '跟随信号：清除固定值，播放时按步值自动切换';
-    const status = el('p', 'prop-placeholder state-now');
+    const buttons = [];
     const current = () => {
       const ov = Model.s.project.dynamic && Model.s.project.dynamic.overrides;
       if (!ov || !Object.prototype.hasOwnProperty.call(ov, d.signal)) return null;
@@ -1976,14 +2038,17 @@ function buildDynSection(f) {
     };
     const paint = () => {
       const cur = current();
-      b0.classList.toggle('active', cur === 0);
-      b1.classList.toggle('active', cur === 1);
+      const at = cur === null ? -1 : steps.indexOf(cur);
+      for (const [index, button] of buttons.entries()) {
+        const active = index === at;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+      }
       follow.classList.toggle('active', cur === null);
-      b0.setAttribute('aria-pressed', String(cur === 0));
-      b1.setAttribute('aria-pressed', String(cur === 1));
       follow.setAttribute('aria-pressed', String(cur === null));
-      if (cur === null) status.textContent = '自动：播放时按步值循环切换（0 → 关，1 → 开）';
-      else status.textContent = '固定：' + (cur === 0 ? '关' : cur === 1 ? '开' : '值 ' + cur) + '，所有绑定此开关的图形同步';
+      const legend = steps.map(value => `${value} → ${stateLabel(value)}`).join('，');
+      if (cur === null) status.textContent = `自动：播放时按步值循环切换（${legend}）`;
+      else status.textContent = `固定：${at >= 0 ? stateLabel(cur) : '值 ' + cur}，所有绑定此信号的图形同步`;
     };
     const setState = val => {
       RMU.Dynamic.ensure(Model.s.project);
@@ -1992,7 +2057,7 @@ function buildDynSection(f) {
       Model.scheduleSave();
       Model.emit({ meta: true });
       paint();
-      toast('状态已固定为 ' + (val ? '开' : '关') + '，按播放查看', 'info');
+      toast('状态已固定为 ' + stateLabel(val) + '，按播放查看', 'info');
     };
     const clearState = () => {
       RMU.Dynamic.ensure(Model.s.project);
@@ -2006,10 +2071,19 @@ function buildDynSection(f) {
       paint();
       toast('已恢复自动切换，播放时按步值轮换', 'info');
     };
-    b0.addEventListener('click', () => setState(0));
-    b1.addEventListener('click', () => setState(1));
+    for (const value of steps.slice(0, 16)) {
+      const button = el('button', 'btn btn-sm btn-toggle', stateLabel(value) + colorSuffix(value));
+      button.type = 'button';
+      button.title = `固定为 ${stateLabel(value)}（信号值 ${value}）`;
+      button.addEventListener('click', () => setState(value));
+      buttons.push(button);
+    }
+    const follow = el('button', 'btn btn-sm btn-toggle', '自动');
+    follow.type = 'button';
+    follow.title = '跟随信号：清除固定值，播放时按步值自动切换';
     follow.addEventListener('click', clearState);
-    stateBtns.append(b0, b1, follow);
+    const status = el('p', 'prop-placeholder state-now');
+    stateBtns.append(...buttons, follow);
     stateRow.appendChild(stateBtns);
     details.appendChild(stateRow);
     details.appendChild(status);
@@ -2187,7 +2261,7 @@ function renderStats() {
 
 /* ============ 空帧提示 ============ */
 function renderEmptyHint() {
-  $('#hudEmpty').hidden = Model.curFigs().length > 0;
+  $('#hudEmpty').hidden = Workbench.current() !== 'design' || Model.curFigs().length > 0;
 }
 
 /* ============ Model 订阅 ============ */
@@ -2201,7 +2275,10 @@ Model.on(ev => {
     const changedSel = selKey !== lastSelectedKey;
     lastSelectedKey = selKey;
     rebuildPropPanel();
-    if (changedSel) { const pp = $('#propPanel'); if (pp) pp.scrollTop = 0; }
+    if (changedSel) {
+      const pp = $('#propPanel'); if (pp) pp.scrollTop = 0;
+      requestAnimationFrame(revealSelectedLayerRow);
+    }
     renderFigList();
     renderSelReadout();
   }
@@ -2212,14 +2289,14 @@ Model.on(ev => {
   }
   if (ev.structure || ev.frame || frameKey !== lastFrameKey) {
     lastFrameKey = frameKey;
-    renderFrameTabs(); renderFigList(); renderEmptyHint();
+    renderProjects(); renderFigList(); renderEmptyHint();
   }
   if (ev.changed || ev.structure || ev.frame || ev.selection) { renderChecks(); renderStats(); }
   if (ev.meta) { renderMeta(); renderFigList(); renderChecks(); renderStats(); View.invalidate(); }
-  if (ev.project) { renderProjects(); renderMeta(); }
+  if (ev.project) { setTool(Model.s.tool); renderProjects(); renderMeta(); }
   if (ev.project || ev.structure || ev.frame) renderProjects();
   renderHistoryButtons();
-  renderTransformButtons();
+
 });
 function syncPropValues() {
   /* 拖拽中: 不打断输入焦点, 仅刷新校验计数 */
@@ -2227,17 +2304,25 @@ function syncPropValues() {
 }
 
 /* ============ 导出 ============ */
-const exportMenu = $('#exportMenu'), exportBtn = $('#btnExport');
-function hideExportMenu() {
-  const pop = exportMenu.querySelector('.menu-pop');
-  if (pop && !pop.hidden) { pop.hidden = true; exportBtn.setAttribute('aria-expanded', 'false'); }
+function commandMenu(root, trigger) {
+  const menu = $(root);
+  const button = $(trigger);
+  const list = menu.querySelector('.menu-pop');
+  const close = () => {
+    list.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  };
+  button.addEventListener('click', () => {
+    list.hidden = !list.hidden;
+    button.setAttribute('aria-expanded', String(!list.hidden));
+  });
+  document.addEventListener('click', event => {
+    if (!menu.contains(event.target) || list.contains(event.target)) close();
+  });
+  return close;
 }
-exportBtn.addEventListener('click', () => {
-  const pop = exportMenu.querySelector('.menu-pop');
-  pop.hidden = !pop.hidden;
-  exportBtn.setAttribute('aria-expanded', String(!pop.hidden));
-});
-document.addEventListener('click', e => { if (!e.target.closest('#exportMenu')) hideExportMenu(); });
+const hideExportMenu = commandMenu('#exportMenu', '#btnExport');
+const hideProjectMenu = commandMenu('#projectMenu', '#projectChip');
 
 function downloadText(text, filename, mime) {
   const blob = new Blob([text], { type: mime || 'text/plain' });
@@ -2281,152 +2366,6 @@ function showCodeFiles(title, files, preferred) {
 function showCode(title, text, filename) {
   showCodeFiles(title, { [filename]: text }, filename);
 }
-function diagnosticsText(list) {
-  return list.map(d => `[${d.level.toUpperCase()}] ${d.where ? d.where + ': ' : ''}${d.message}`).join('\n');
-}
-/* ============ 工程内 C 代码编辑器 ============ */
-let cDraft = null;
-const CODE_MODES = ['mixed', 'dynamic', 'static'];
-function codeModeLabel(mode) { return mode === 'mixed' ? '混合' : mode === 'dynamic' ? '动态' : '静态'; }
-function normalizeCodeMode(mode) { return CODE_MODES.includes(mode) ? mode : 'mixed'; }
-function generateCodeFiles(mode) {
-  const r = RMU.generateC(Model.s.project, { mode });
-  const files = Object.assign({}, r.files);
-  if (r.diagnostics.length) files['诊断.txt'] = diagnosticsText(r.diagnostics);
-  return files;
-}
-function renderCProjectTabs() {
-  const tabs = $('#cProjectTabs');
-  if (!tabs || !cDraft) return;
-  tabs.innerHTML = '';
-  for (const name of Object.keys(cDraft.files)) {
-    const b = el('button', 'code-tab' + (name === cDraft.active ? ' active' : ''), name);
-    b.type = 'button';
-    b.setAttribute('role', 'tab');
-    b.addEventListener('click', () => {
-      syncCProjectInput();
-      cDraft.active = name;
-      renderCProjectTabs();
-      $('#cProjectArea').value = cDraft.files[name] || '';
-    });
-    tabs.appendChild(b);
-  }
-}
-function syncCProjectInput() {
-  if (!cDraft) return;
-  const area = $('#cProjectArea');
-  if (area && cDraft.files[cDraft.active] !== area.value) {
-    cDraft.files[cDraft.active] = area.value;
-    cDraft.dirty = true;
-  }
-}
-function renderCProject() {
-  if (!cDraft) return;
-  $('#cProjectMode').textContent = codeModeLabel(cDraft.mode);
-  $('#cProjectModeSel').value = cDraft.mode;
-  renderCProjectTabs();
-  $('#cProjectArea').value = cDraft.files[cDraft.active] || '';
-  $('#cProjectStatus').textContent = cDraft.dirty
-    ? '未保存修改 · Ctrl+S 保存到工程'
-    : (Model.s.project.codeFiles && Model.s.project.codeFiles[cDraft.mode]
-      ? '工程内自定义 C 代码 · 导出时优先使用'
-      : '由当前设计生成 · 可直接编辑并保存到工程');
-}
-function openCProjectEditor() {
-  const p = Model.s.project;
-  const mode = normalizeCodeMode(p.codeMode);
-  const saved = p.codeFiles && p.codeFiles[mode];
-  const files = saved ? JSON.parse(JSON.stringify(saved)) : generateCodeFiles(mode);
-  cDraft = { mode, files: Object.assign({ 'rm_ui.h': '', 'rm_ui.c': '', 'README.md': '', 'CMakeLists.txt': '' }, files), active: 'rm_ui.c', dirty: false };
-  if (!cDraft.files[cDraft.active]) cDraft.active = Object.keys(cDraft.files)[0];
-  renderCProject();
-  openModal('#modalCProject');
-}
-function saveCProject() {
-  if (!cDraft) return;
-  syncCProjectInput();
-  Model.pushHistory();
-  const p = Model.s.project;
-  p.codeFiles = Object.assign({}, p.codeFiles || {}, { [cDraft.mode]: JSON.parse(JSON.stringify(cDraft.files)) });
-  p.codeMode = cDraft.mode;
-  Model.scheduleSave();
-  Model.emit({ meta: true });
-  cDraft.dirty = false;
-  renderCProject();
-  renderProjects();
-  toast(`C 代码已保存到工程（${codeModeLabel(cDraft.mode)}）`, 'info');
-}
-$('#cProjectSave')?.addEventListener('click', saveCProject);
-$('#cProjectDownload')?.addEventListener('click', () => {
-  if (!cDraft) return;
-  syncCProjectInput();
-  downloadText(cDraft.files[cDraft.active] || '', cDraft.active);
-});
-$('#cProjectRegen')?.addEventListener('click', async () => {
-  if (!cDraft) return;
-  if (cDraft.dirty && !(await confirmBox('重新生成会覆盖当前未保存的 C 代码，继续？'))) return;
-  cDraft.files = generateCodeFiles(cDraft.mode);
-  cDraft.active = cDraft.files['rm_ui.c'] !== undefined ? 'rm_ui.c' : Object.keys(cDraft.files)[0];
-  cDraft.dirty = false;
-  renderCProject();
-  toast('已按当前设计重新生成 C 代码草稿', 'info');
-});
-$('#cProjectModeSel')?.addEventListener('change', e => {
-  if (!cDraft) return;
-  syncCProjectInput();
-  const mode = normalizeCodeMode(e.target.value);
-  cDraft.mode = mode;
-  const saved = Model.s.project.codeFiles && Model.s.project.codeFiles[mode];
-  cDraft.files = saved ? JSON.parse(JSON.stringify(saved)) : generateCodeFiles(mode);
-  cDraft.active = cDraft.files['rm_ui.c'] !== undefined ? 'rm_ui.c' : Object.keys(cDraft.files)[0];
-  cDraft.dirty = false;
-  renderCProject();
-});
-$('#cProjectArea')?.addEventListener('input', () => {
-  if (!cDraft) return;
-  cDraft.files[cDraft.active] = $('#cProjectArea').value;
-  cDraft.dirty = true;
-  $('#cProjectStatus').textContent = '未保存修改 · Ctrl+S 保存到工程';
-});
-$('#cProjectArea')?.addEventListener('keydown', e => {
-  if (e.key === 'Tab') {
-    e.preventDefault();
-    const ta = e.target, start = ta.selectionStart, end = ta.selectionEnd;
-    ta.value = ta.value.slice(0, start) + '  ' + ta.value.slice(end);
-    ta.selectionStart = ta.selectionEnd = start + 2;
-    ta.dispatchEvent(new Event('input'));
-  }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-    e.preventDefault();
-    saveCProject();
-  }
-});
-
-function backendLabel(backend) { return backend === 'payload' ? 'payload-only' : backend === 'native' ? 'native' : 'raw'; }
-function exportGeneratedC(mode, backend) {
-  hideExportMenu();
-  const custom = !backend || backend === 'raw' ? (Model.s.project.codeFiles && Model.s.project.codeFiles[mode]) : null;
-  if (custom) {
-    showCodeFiles(`工程内 C 代码 · ${codeModeLabel(mode)} — 直接导出`, JSON.parse(JSON.stringify(custom)), 'rm_ui.c');
-    toast('使用工程内保存的自定义 C 代码；设计变更后请重新生成', 'info');
-    return;
-  }
-  const r = RMU.generateC(Model.s.project, { mode, backend: backend || 'raw' });
-  const errors = r.diagnostics.filter(d => d.level === 'error');
-  const warns = r.diagnostics.length - errors.length;
-  const files = Object.assign({}, r.files);
-  if (r.diagnostics.length) files['诊断.txt'] = diagnosticsText(r.diagnostics);
-  const label = codeModeLabel(mode) + ' · ' + backendLabel(backend);
-  showCodeFiles(
-    `下位机 C 代码 · ${label} — ${errors.length ? errors.length + ' 个错误' : '生成成功'}`,
-    files,
-    'rm_ui.c'
-  );
-  const packets = Object.values(r.stats || {}).reduce((a, s) => a + s.packets, 0);
-  const bytes = Object.values(r.stats || {}).reduce((a, s) => a + s.bytes, 0);
-  if (errors.length) toast(`C 代码有 ${errors.length} 个错误，请查看「诊断.txt」`, 'error');
-  else toast(`C 代码已生成: ${Object.keys(Model.s.project.frames).length} 帧 · ${packets} 包/轮 · ${bytes}B${warns ? ` · ${warns} 警告` : ''}`, 'info');
-}
 $('#btnCopyCode').addEventListener('click', async () => {
   const text = $('#codeArea').textContent;
   try { await navigator.clipboard.writeText(text); toast('已复制到剪贴板'); }
@@ -2441,25 +2380,9 @@ $('#btnDownloadCode').addEventListener('click', () => {
   downloadText($('#codeArea').textContent, $('#modalCode').dataset.filename || 'output.txt');
   toast('已开始下载');
 });
-$('#btnExportCMixed').addEventListener('click', () => exportGeneratedC('mixed'));
-$('#btnExportCStatic').addEventListener('click', () => exportGeneratedC('static'));
-$('#btnExportCDynamic').addEventListener('click', () => exportGeneratedC('dynamic'));
-$('#btnExportCPayload').addEventListener('click', () => exportGeneratedC('mixed', 'payload'));
-$('#btnExportCNative').addEventListener('click', () => exportGeneratedC('mixed', 'native'));
-$('#btnExportBin').addEventListener('click', () => {
-  hideExportMenu();
-  const bin = RMU.exportBin(Model.s.project);
-  const blob = new Blob([bin], { type: 'application/octet-stream' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'rm_ui_frames.bin';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  toast(`已导出 ${bin.length} 字节串口帧序列`, 'info');
-});
 $('#btnExportPng').addEventListener('click', () => {
   hideExportMenu();
-  const figs = Model.curFigs().slice().sort((a, b) => (Number(a.layer) || 0) - (Number(b.layer) || 0));
+  const figs = RMU.projectFigures(Model.curFigs()).sort((a, b) => (Number(a.layer) || 0) - (Number(b.layer) || 0));
   const canvas = document.createElement('canvas');
   canvas.width = RMU.LIMITS.screenW;
   canvas.height = RMU.LIMITS.screenH;
@@ -2485,7 +2408,7 @@ function svgEsc(s) {
 function exportSvg() {
   hideExportMenu();
   const H = RMU.LIMITS.screenH;
-  const figs = Model.curFigs().slice().sort((a, b) => (Number(a.layer) || 0) - (Number(b.layer) || 0));
+  const figs = RMU.projectFigures(Model.curFigs()).sort((a, b) => (Number(a.layer) || 0) - (Number(b.layer) || 0));
   const parts = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${RMU.LIMITS.screenW} ${H}" width="${RMU.LIMITS.screenW}" height="${H}">`];
   for (const f of figs) {
     const color = View.colorOf(f);
@@ -2535,11 +2458,24 @@ function exportSvg() {
 $('#btnExportSvg').addEventListener('click', exportSvg);
 $('#btnExportRmui').addEventListener('click', () => {
   hideExportMenu();
-  showCode('南航 RM-UI-Designer 格式 — project.rmui', JSON.stringify(RMU.exportRmui(Model.s.project), null, 2), 'project.rmui');
+  const file = RMU.exportRmui(Model.s.project);
+  showCode('南航 RM-UI-Designer 格式 — project.rmui', JSON.stringify(file, null, 2), 'project.rmui');
+  const mapped = Object.values(file.studioNames || {});
+  if (mapped.length) {
+    const frames = mapped.filter(frame => 'frame' in frame).length;
+    let groups = 0, objects = 0;
+    for (const frame of mapped) {
+      const entries = Object.values(frame.objects || {});
+      groups += new Set(entries.filter(entry => 'group' in entry).map(entry => entry.group)).size;
+      objects += entries.filter(entry => 'label' in entry).length;
+    }
+    toast(`.rmui 兼容命名 · ${frames} 个帧 / ${groups} 个分组 / ${objects} 个图元。重新导入 Studio 会恢复原名。`);
+  }
 });
 $('#btnExportJson').addEventListener('click', () => {
-  hideExportMenu();
-  showCode('RoboMaster UI-Studio 工程 — project.json', JSON.stringify(Model.s.project, null, 2), 'project.json');
+  const name = $('#projectName').textContent.replace(/[\/:*?"<>|]/g, '_');
+  downloadText(JSON.stringify(Model.s.project, null, 2), name + '.json', 'application/json');
+  toast('已下载工程备份');
 });
 
 /* 打开 */
@@ -2564,7 +2500,6 @@ $('#fileOpen').addEventListener('change', async e => {
   const files = [...(e.target.files || [])];
   if (!files.length) return;
   e.target.value = '';
-  if (Runner.playing) Runner.stop();
   try {
     const cFiles = files.filter(f => /\.(c|h)$/i.test(f.name));
     const elfFiles = files.filter(f => /\.(elf|axf|out)$/i.test(f.name));
@@ -2583,13 +2518,22 @@ $('#fileOpen').addEventListener('change', async e => {
       if (files.length !== 1) throw new Error('JSON / .rmui 只能单个导入');
       const text = await readFileText(files[0]);
       const obj = JSON.parse(text);
-      p = obj.version === 2 && !obj.frames ? RMU.importRmui(obj) : obj;
+      if (obj.kind === 'rmuic') {
+        Workbench.activate('design');
+        setLeftMode('components');
+        openShareModal(RMU.parseComponent(obj));
+        return;
+      }
+      p = RMU.isRmuiFile(obj, files[0].name) ? RMU.importRmui(obj) : obj;
       if (!p.frames) throw new Error('缺少 frames 字段');
       base = files[0].name.replace(/\.(json|rmui)$/i, '');
     }
     const info = p._importInfo;
     const team = (p.meta && p.meta.teamName) || '';
+    Workbench.activate('design');
     const rec = Model.importProject(p, team || base || '导入工程');
+    openProjects.add(rec.id);
+    openFrames.add(rec.id);
     View.fit();
     setLeftMode('project');
     renderProjects();
@@ -2606,7 +2550,7 @@ $('#fileOpen').addEventListener('change', async e => {
       const warnN = ci.filter(i => i.level === 'warn').length;
       const tail2 = ci.length ? `；客户端一致性：${warnN} 处警告 / 共 ${ci.length} 条（看右下校验面板）` : '';
       toast(`已从 C 代码导入为新工程「${rec.name}」：${info.frames} 帧 / ${info.total} 图${tail}${warn}${tail2}`, warnN ? 'error' : 'info');
-      if (ci.length) setTimeout(() => toast('提示：画布是理想渲染。切到「静/动」或看校验面板，能看出客户端上会不一样的地方。', 'info'), 300);
+      if (ci.length) setTimeout(() => toast('打开客户端联调，检查报文解码后的显示。', 'info'), 300);
     } else if (info && info.placeholders) {
       toast(`已导入为新工程「${rec.name}」：${info.total} 个对象；${info.placeholders} 个缺少坐标，已按网格摆放${tail}`, 'info');
     } else if (info && info.renamed) {
@@ -2646,6 +2590,7 @@ document.addEventListener('contextmenu', e => {
 });
 
 $('#cvMain').addEventListener('contextmenu', e => {
+  if (Workbench.current() !== 'design') return;
   const rect = e.target.getBoundingClientRect();
   const f = View.hitAtScreen(e.clientX - rect.left, e.clientY - rect.top);
   if (f) {
@@ -2814,160 +2759,7 @@ function distributeSelected(axis) {
 
 /* ============ 播放仿真 ============ */
 /* 按 frameToPackets 相同规则计算每组对应的原图形(用于运行时显示) */
-function packetGroups(figs) {
-  const groups = [];
-  let batch = [];
-  const flush = () => { if (batch.length) { groups.push(batch); batch = []; } };
-  for (const f of figs) {
-    if (f.type === 'text') { flush(); groups.push([f]); }
-    else { batch.push(f); if (batch.length === 7) flush(); }
-  }
-  flush();
-  return groups;
-}
-/* 无预设动效的整数/浮点图形: 用正弦模拟信号驱动, 从当前值出发回落再恢复 */
-function genericSignal(figs) {
-  const steps = [];
-  const N = 24;
-  for (let i = 0; i <= N; i++) {
-    const ph = i / N * Math.PI * 2;
-    const upd = figs.map(f => {
-      const base = Math.max(0, Number(f.value) || 0);
-      const peak = base > 0 ? base : 100;
-      /* base>0 时从当前值开始(cos(0)=1); 初值为 0 时从 0 爬升 */
-      const k = base > 0 ? 0.55 + 0.45 * Math.cos(ph) : 0.5 - 0.5 * Math.cos(ph);
-      const v = f.type === 'float' ? Math.round(peak * k * 1000) / 1000 : Math.round(peak * k);
-      return { ...f, value: v };
-    });
-    steps.push({ t: i * 100, op: 'update', figs: upd });
-  }
-  return steps;
-}
-
-const Runner = {
-  playing: false, timer: null, runtimeMap: null,
-  _steps: [], _initial: [], _loop: false, _speed: 1, _t0: 0, _i: 0, _totalBytes: 0, _unit: '包',
-  _applyInit() {
-    this.runtimeMap = new Map();
-    for (const f of this._initial) this.runtimeMap.set(f.name, f);
-    View.setRuntime([...this.runtimeMap.values()]);
-  },
-  start(steps, initial, opts = {}) {
-    if (inlineCtx) commitInlineText();
-    this.stop(true);
-    this._steps = steps; this._initial = initial || [];
-    this._loop = !!opts.loop; this._speed = opts.speed || 1; this._unit = opts.unit || '包';
-    this._totalBytes = steps.reduce((a, s) => a + s.figs.length * 15 + 6, 0);
-    this.playing = true;
-    const cv = $('#cvMain');
-    if (cv) { cv.dataset.prevCursor = cv.style.cursor || ''; cv.style.cursor = 'not-allowed'; cv.classList.add('is-playing'); }
-    $('#playBadge').hidden = false;
-    $('#btnPlay').textContent = '停止';
-    this._resetAndRun();
-  },
-  _resetAndRun() {
-    this._applyInit();
-    this._t0 = performance.now();
-    this._i = 0;
-    const tick = () => {
-      if (!this.playing) return;
-      const t = (performance.now() - this._t0) * this._speed;
-      while (this._i < this._steps.length && this._steps[this._i].t <= t) {
-        const st = this._steps[this._i++];
-        for (const f of st.figs) this.runtimeMap.set(f.name, f);
-        View.setRuntime([...this.runtimeMap.values()]);
-      }
-      $('#playStat').textContent = `${Math.min(this._i, this._steps.length)}/${this._steps.length} ${this._unit} · ~${this._totalBytes}B`;
-      if (this._i < this._steps.length) { this.timer = setTimeout(tick, 30); return; }
-      $('#playStat').textContent += ' · 完成';
-      if (this._loop) {
-        this._t0 = performance.now(); this._i = 0;
-        this._applyInit();
-        this.timer = setTimeout(tick, 60);
-        return;
-      }
-      this.timer = setTimeout(() => this.stop(), 1400);
-    };
-    tick();
-  },
-  playSteps(steps, initialFigs, opts) { this.start(steps, initialFigs, opts); },
-  playFrame() {
-    const figs = Model.curFigs();
-    const groups = packetGroups(figs);
-    const steps = groups.map((g, i) => ({ t: i * 100, op: 'add', figs: g }));
-    this.start(steps, [], { loop: this._loop, speed: this._speed });
-  },
-  /* 动态仿真: 合并所有组件的动效时间线, 模拟真实信号驱动的联动效果 */
-  playDynamic() {
-    const figs = Model.curFigs();
-    if (RMU.Dynamic) RMU.Dynamic.ensure(Model.s.project);
-    const groups = {};
-    for (const f of figs) if (f._group) (groups[f._group] = groups[f._group] || []).push(f);
-    let merged = [], demoN = 0;
-    for (const gid of Object.keys(groups)) {
-      const gfigs = groups[gid];
-      /* _preset 是 build 内部的短标签(如 heatbar), 不一定是预设 id(heat-bar) */
-      const tag = (gfigs.find(f => f._preset) || {})._preset;
-      const preset = RMU.presetByTag(tag);
-      if (preset && preset.demo) { merged.push(...preset.demo(gfigs)); demoN++; }
-    }
-    /* 手动/属性面板绑定的动态信号 */
-    const dynFigs = RMU.Dynamic ? figs.filter(f => f.dyn && f.dyn.enabled) : [];
-    let dynN = 0;
-    if (dynFigs.length) {
-      const sigs = RMU.Dynamic.ensure(Model.s.project).signals || [];
-      const maxPeriod = sigs.reduce((a, s) => Math.max(a, Number(s.period) || 4), 4);
-      merged.push(...RMU.Dynamic.timeline(Model.s.project, dynFigs, Math.max(4000, maxPeriod * 1000), 100));
-      dynN = dynFigs.length;
-    }
-    /* 未被组件动效/动态绑定覆盖的数值组件也跟随模拟信号 */
-    const covered = new Set();
-    for (const st of merged) for (const f of st.figs) covered.add(f.name);
-    const freeNums = figs.filter(f => (f.type === 'int' || f.type === 'float') && !covered.has(f.name));
-    if (freeNums.length) merged.push(...genericSignal(freeNums));
-    merged.sort((a, b) => a.t - b.t);
-    if (!merged.length) return this.playFrame();
-    this.start(merged, figs, { loop: this._loop, speed: this._speed, unit: '步' });
-    const parts = [];
-    if (demoN) parts.push(`${demoN} 个组件联动`);
-    if (dynN) parts.push(`${dynN} 个动态绑定`);
-    if (freeNums.length) parts.push(`${freeNums.length} 个数值信号`);
-    if (parts.length) toast(`动态仿真: ${parts.join(' + ')}`, 'info');
-  },
-  stop(silent) {
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    if (!this.playing) return;
-    this.playing = false;
-    const cv = $('#cvMain');
-    if (cv) { cv.style.cursor = cv.dataset.prevCursor || ''; cv.classList.remove('is-playing'); }
-    this.runtimeMap = null;
-    View.setRuntime(null);
-    $('#playBadge').hidden = true;
-    $('#btnPlay').textContent = '播放';
-    if (!silent) toast('播放结束, 回到编辑状态', 'info');
-  },
-};
-window.Runner = Runner; /* 串口/外部模块需要停止播放 */
-
-$('#btnPlay').addEventListener('click', () => {
-  if (Runner.playing) { Runner.stop(); return; }
-  if (!Model.curFigs().length) { toast('当前帧为空, 先绘制或插入预设', 'error'); return; }
-  Runner.playDynamic();
-});
-$('#btnLoop').addEventListener('click', () => {
-  Runner._loop = !Runner._loop;
-  $('#btnLoop').classList.toggle('active', Runner._loop);
-});
-$('#playSpeed').addEventListener('change', e => {
-  const ns = +e.target.value;
-  if (Runner.playing && Runner._speed !== ns) {
-    const elapsed = (performance.now() - Runner._t0) / Runner._speed;
-    Runner._t0 = performance.now() - elapsed / ns;
-  }
-  Runner._speed = ns;
-});
-
-/* ============ 其他操作 ============ */
+/* ============ 画布命令 ============ */
 $('#btnClearLayer').addEventListener('click', async () => {
   /* 清空当前选中图形所在图层(单选时) 或最高图层 */
   let layer;
@@ -2989,11 +2781,30 @@ $('#btnDeleteSel').addEventListener('click', () => {
 $('#btnSnap').addEventListener('click', () => {
   View.snapEnabled = !View.snapEnabled;
   $('#btnSnap').classList.toggle('active', View.snapEnabled);
+  $('#btnSnap').setAttribute('aria-pressed', String(View.snapEnabled));
 });
 $('#btnFit').addEventListener('click', () => View.fit());
 $('#btnZoomIn').addEventListener('click', () => View.zoomBy(1.25));
 $('#btnZoomOut').addEventListener('click', () => View.zoomBy(1 / 1.25));
-$('#zoomLabel').addEventListener('click', () => { View.zoom = 1; View.invalidate(); });
+zoomLabel.addEventListener('click', () => { View.zoom = 1; View.invalidate(); });
+const railButtons = {
+  layers: $('#toggleStudioLayers'),
+  inspector: $('#toggleStudioInspector'),
+};
+function setStudioRail(name) {
+  $('#workbench').dataset.rail = name;
+  for (const [key, button] of Object.entries(railButtons)) button.setAttribute('aria-expanded', String(key === name));
+}
+for (const [name, button] of Object.entries(railButtons)) {
+  button.addEventListener('click', () => setStudioRail(button.getAttribute('aria-expanded') === 'true' ? '' : name));
+}
+$('#hudFrame').addEventListener('pointerdown', () => setStudioRail(''));
+$('#studioHelp').addEventListener('click', () => openModal('#modalHelp'));
+document.addEventListener('pointerdown', event => {
+  for (const details of $$('.canvas-options[open], #studioMoreTools[open]')) {
+    if (!details.contains(event.target)) details.open = false;
+  }
+});
 /* 双击: 组件图形 → 钻取选中组内单个元素(进入组件); 空白 → 适配窗口 */
 /* ============ 画布内联文字编辑 ============ */
 let inlineCtx = null;
@@ -3059,7 +2870,7 @@ $('#cvMain').addEventListener('wheel', () => { if (inlineCtx) commitInlineText()
 window.addEventListener('resize', () => { if (inlineCtx) commitInlineText(); });
 
 $('#cvMain').addEventListener('dblclick', e => {
-  if (Runner.playing || View.runtime) return;
+  if (Workbench.current() !== 'design' || View.runtime) return;
   const r = e.target.getBoundingClientRect();
   const f = View.hitAtScreen(e.clientX - r.left, e.clientY - r.top);
   if (!f) { View.fit(); return; }
@@ -3069,10 +2880,6 @@ $('#cvMain').addEventListener('dblclick', e => {
   const field = (f.type === 'int' || f.type === 'float') ? 'value' : 'x';
   setTimeout(() => focusPropField(field), 80);
 });
-setInterval(() => {
-  $('#zoomLabel').textContent = Math.round(View.zoom * 100) + '%';
-}, 300);
-
 /* ============ AI 设计接口 ============ */
 function aiPromptText() {
   return [
@@ -3128,7 +2935,8 @@ function openAIModal() {
   renderAIState();
   openModal('#modalAI');
 }
-$('#btnAI')?.addEventListener('click', openAIModal);
+$('#btnAI').addEventListener('click', openAIModal);
+$('#btnHelp').addEventListener('click', () => openModal('#modalHelp'));
 $('#aiCopyPrompt')?.addEventListener('click', () => copyText(aiPromptText(), 'AI 提示词已复制'));
 $('#aiCopyApi')?.addEventListener('click', () => {
   const schema = window.RMDesign ? RMDesign.describe() : { error: 'RMDesign 未加载' };
@@ -3164,16 +2972,26 @@ const TOOL_KEYS = { v: 'select', q: 'rotate', l: 'line', r: 'rect', c: 'round', 
 document.addEventListener('keydown', e => {
   const tag = document.activeElement && document.activeElement.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (document.activeElement && document.activeElement.isContentEditable)) return;
+  const k = e.key.toLowerCase();
+  if (e.key === 'F1') { e.preventDefault(); openModal('#modalHelp'); return; }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && ['s', 'o', 'n'].includes(k)) {
+    e.preventDefault();
+    $({ s: '#btnSaveNow', o: '#btnOpen', n: '#btnTemplateProject' }[k]).click();
+    return;
+  }
+  if (k === 'p' && !e.ctrlKey && !e.metaKey && !e.altKey && !$('.modal-backdrop:not([hidden])')) {
+    e.preventDefault();
+    if (Workbench.current() !== 'preview') Workbench.activate('preview');
+    else if ($('#previewSelect').value === 'design') $('#previewRun').click();
+    return;
+  }
+  if (Workbench.current() !== 'design' || $('.modal-backdrop:not([hidden])')) return;
   if (e.key === 'F2' && leftMode === 'project') {
     if (renameFocusedTree()) { e.preventDefault(); e.stopPropagation(); }
     return;
   }
-  if (window.__serialMirroring) return; /* 串口镜像中禁止编辑快捷键 */
-  const k = e.key.toLowerCase();
   if (k === 'g' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    View.snapEnabled = !View.snapEnabled;
-    $('#btnSnap').classList.toggle('active', View.snapEnabled);
-    toast(View.snapEnabled ? '吸附已开启' : '吸附已关闭', 'info');
+    $('#btnSnap').click();
     return;
   }
   if (e.altKey && !e.ctrlKey && !e.metaKey && Model.s.selected.length > 1) {
@@ -3181,17 +2999,7 @@ document.addEventListener('keydown', e => {
     if (am[k]) { e.preventDefault(); alignSelected(am[k]); return; }
     if (k === 'd') { e.preventDefault(); distributeSelected(e.shiftKey ? 'v' : 'h'); return; }
   }
-  if (TOOL_KEYS[k] && !e.ctrlKey && !e.metaKey && !e.altKey && !Runner.playing) { setTool(TOOL_KEYS[k]); return; }
-  if (e.key === 'F1') { e.preventDefault(); openModal('#modalHelp'); return; }
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && k === 's') {
-    e.preventDefault(); Model.saveNow(); renderProjects(); toast('工程已保存到浏览器', 'info'); return;
-  }
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && k === 'o') {
-    e.preventDefault(); if (Runner.playing) Runner.stop(); $('#fileOpen').click(); return;
-  }
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && k === 'n') {
-    e.preventDefault(); if (Runner.playing) Runner.stop(); newProjectUI(); return;
-  }
+  if (TOOL_KEYS[k] && !e.ctrlKey && !e.metaKey && !e.altKey) { setTool(TOOL_KEYS[k]); return; }
   if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === '0' || e.key === '1')) {
     e.preventDefault();
     if (e.key === '0') View.fit(); else { View.zoom = 1; View.invalidate(); }
@@ -3202,7 +3010,6 @@ document.addEventListener('keydown', e => {
     View.zoomBy(e.key === '-' ? 1 / 1.25 : 1.25);
     return;
   }
-  if (Runner.playing) return;
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? Model.redo() : Model.undo(); return; }
   if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); Model.redo(); return; }
   if ((e.ctrlKey || e.metaKey) && k === 'c') { Model.copySelected(); toast(`已复制 ${Model.s.selected.length} 个图形`, 'info'); return; }
@@ -3255,9 +3062,10 @@ $('#helpBody').innerHTML = `
 <tr><td class="mono">0x0110</td><td>字符串 (15B 图形配置 + 30B 内容)</td></tr></table>
 <p>帧格式: <span class="mono-x">0xA5 | data_length | seq | CRC8 | 0x0301 | content_id | sender_id | receiver_id | payload | CRC16</span>。
 receiver_id = 机器人 ID + 0x100(选手端)。2027 机器人 ID: 1 重装、3~5 步兵、6 空中、7 哨兵、8 飞镖、9 雷达; 2 保留; 10/11 基地/前哨。蓝方 +100。CRC16 为 IBM/ARC(0xA001, 初值 0xFFFF)。</p>
-<h3>南航 .rmui 导入</h3>
-<p>保留原始长名字与 Static/Update/Change 分组；协议名自动生成唯一 3 字节。
+<h3>南航 .rmui 互换</h3>
+<p>支持导入 .rmui v2 和旧版平铺 .rmui 文件。保留原始长名字与 Static/Update/Change 分组；协议名自动生成唯一 3 字节。
 若文件只有对象清单、坐标等几何为 null，会按网格摆放占位对象并在 toast 提示，请手动定位。</p>
+<p>导出时将无法用于 C 的帧名、分组和标签转换为兼容标识符。重新导入 Studio 可恢复原来的显示名称。</p>
 <h3>串口闭环</h3>
 <p>顶栏「串口」→ 连接 Web Serial。To Referee 自动清屏并按 50ms/包发当前 Frame；
 From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像到画布。
@@ -3265,26 +3073,27 @@ From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像�
 <h3>硬约束</h3>
 <ul>
 <li>单包 ≤7 图形; 整包 ≤127B; 30Hz 上限; 1000ms 字节预算 3720(雷达/哨兵 5120)</li>
-<li>每层图形名唯一(修改/删除按名称索引); 建议每层 ≤7 图</li>
+<li>字符单独成包，一个字符串约占 7 个普通图形的带宽；动态字符要定宽补空格</li>
+<li>当前帧名称唯一（修改和删除按名称定位）；每包最多 7 个图形</li>
 <li>推荐节奏: 每 100ms 发一包 — 播放演示即按此节奏</li>
 </ul>
 <h3>图层拖拽 / 内联文字</h3>
-<p>在「图层」页签把图形行拖到另一个 <span class="mono-x">LAYER</span> 可直接改图层；多选时拖动会移动整组选中项。
+<p>在「图层」页签把图形行拖到另一个图层可直接改图层；多选时拖动会移动整组选中项。
 在画布上双击文字对象进入内联编辑，<kbd>Enter</kbd> 提交、<kbd>Esc</kbd> 取消；两者都可 <kbd>Ctrl+Z</kbd> 撤销。</p>
 <h3>工作区 / 工程树</h3>
-<p>顶部「绘制 / 工程 / 图层 / 组件」切换左栏内容；工程树只显示工程与帧，图层由「图层」模式进入。</p>
+<p>设计工作区左侧可切换样式、场景、图层和组件。</p>
 <p>工程与帧行：单击选中，<kbd>F2</kbd> 或双击改名，<kbd>Enter</kbd> 打开；删除按钮在行尾悬停出现。导入总是新增工程，不覆盖当前设计。</p>
 <h3>动态 UI / C 代码</h3>
 <p>选中图形 → 属性面板「动态绑定」启用信号与效果；可填「状态文本 / 状态颜色」映射（如 0:OFF, 1:ON）。工程树「动态逻辑」编辑信号波形/周期/范围、step 步值和固定注入值，保存后播放即可联动。</p>
 <p>波形：<b>sine</b> 正弦平滑往复(热量/功率)；<b>triangle</b> 三角线性升降(血量/电量)；<b>saw</b> 锯齿爬升后归零(充能/计时)；<b>square</b> 方波在最小/最大间硬切(开关)；<b>step</b> 步进按「步值」逐段切换(档位/状态机)。周期是一轮秒数，固定值用于模拟串口当前状态。</p>
 <p>工程树「C 代码」打开工程内编辑器：可改 <span class="mono-x">rm_ui.h / rm_ui.c / README / CMakeLists</span>，保存后导出优先使用工程内版本；「重新生成」按当前设计覆盖草稿。</p>
 <h3>C 代码反向导入 / 工程组件库</h3>
-<p>C 工程导入可多选 <span class="mono-x">.c / .h</span>（头文件提供宏）。自动识别本工具 <span class="mono-x">rm_ui.c</span>、南航 RM_UI_Generator 指针+宏+strcpy 格式、<span class="mono-x">referee_ui_*_draw(...)</span> 调用风格、指定初始化结构体和原始 0x0301 字节数组；导入后工程树会出现「C 状态」，从 C 的 app.spin_mode / friction_on / loader_on / load_mode / fire_tier / auto_aim 等字段选择真实模式，画布按 C 映射立即切换；也可在「动态逻辑」里看到对应信号。组件库「导入组件」也支持 C 文件，解析后选择分类保存到当前工程。「分享组件」直接保存到当前工程组件库（含「战队预设」分类），随工程 .json 保存，不需要 GitHub；如要发给队友，再用「保存并下载」或「保存并复制」。</p>
+<p>C 工程导入可多选 <span class="mono-x">.c / .h</span>（头文件提供宏）。自动识别本工具 <span class="mono-x">rm_ui.c</span>、南航 RM_UI_Generator 指针+宏+strcpy 格式、<span class="mono-x">referee_ui_*_draw(...)</span> 调用风格、指定初始化结构体和原始 0x0301 字节数组；导入后设计检查器会提供「导入状态」，从 C 的 app.spin_mode / friction_on / loader_on / load_mode / fire_tier / auto_aim 等字段选择真实模式，画布按 C 映射立即切换；也可在检查器的「工程信号」里查看对应信号。组件库「导入组件」也支持 C 文件，解析后选择分类保存到当前工程。「分享组件」直接保存到当前工程组件库（含「战队预设」分类），随工程 .json 保存，不需要 GitHub；如要发给队友，再用「保存并下载」或「保存并复制」。</p>
 <p>C 代码默认「混合」模式：<span class="mono-x">init()</span> 发送全部对象；<span class="mono-x">update()</span> 只检查整数/浮点和已启用动态绑定的图形/文字，变化才发包。未绑定的静态标签和图形只发一次，例如 POWER: 常驻、35 动态刷新。注意前缀和数值要画成两个对象（文字 + 整数/浮点），协议不支持替换同一个字符串的局部内容。</p>
 <h3>选择、缩放与旋转</h3>
 <p>选中图形或组件后，包围盒显示 <b>4 条边 + 4 个角</b>共 8 个缩放手柄；拖角默认自由改宽高，按住 <kbd>Shift</kbd> 锁定比例。拖顶部的圆形手柄可旋转，<kbd>Shift</kbd> 吸附 15°。</p>
-<p>也可以按 <kbd>Q</kbd> 或点左侧「旋转」工具：点选组件后直接在画布拖动，组件会跟随鼠标方向连续旋转，支持超过 360°。</p>
-<p><kbd>Space</kbd>+拖拽选中图形可任意角旋转；在空白处 <kbd>Space</kbd>+拖拽仍是平移。右键菜单提供 ±90°、180°、45°、水平/垂直翻转；绘制左栏也有左转 / 右转 / 水平翻 / 垂直翻按钮。</p>
+<p>也可以按 <kbd>Q</kbd> 或点画布工具栏的「旋转」工具：点选组件后直接在画布拖动，组件会跟随鼠标方向连续旋转，支持超过 360°。</p>
+<p>空白处 <kbd>Shift</kbd>+拖拽 = 框选；空白处直接拖拽 = 平移视图；<kbd>Ctrl</kbd>/<kbd>Shift</kbd> 点击加减选（Shift+点击不进入框选）。<kbd>Space</kbd>+拖拽选中图形可任意角旋转；在空白处 <kbd>Space</kbd>+拖拽仍是平移。右键菜单提供 ±90°、180°、45°、水平/垂直翻转。</p>
 <p>0x0301 没有全局旋转/缩放字段，变换会烘焙到协议几何：直线端点、圆弧角度精确变换；矩形转到 90° 的整数倍仍是矩形，任意角会拆成 4 条线；正圆非等比缩放会转成椭圆；椭圆/椭圆弧任意角旋转用折线近似。字符/数字没有字形角度，旋转/翻转时只移动锚点并保持文字正向，界面会提示。</p>
 <h3>快捷键</h3>
 <p><kbd>V</kbd> 选择 <kbd>Q</kbd> 旋转 <kbd>L</kbd> 直线 <kbd>R</kbd> 矩形 <kbd>C</kbd> 圆 <kbd>E</kbd> 椭圆 <kbd>A</kbd> 弧 <kbd>T</kbd> 字符 <kbd>I</kbd> 整数 <kbd>F</kbd> 浮点 ·
@@ -3301,9 +3110,8 @@ From Robot 校验长度/CRC，解码 0x0100/0101/0102/0103/0104/0110 并镜像�
 renderMeta();
 renderHistoryButtons();
 renderProjects();
-renderFrameTabs();
 renderTools();
-renderTransformButtons();
+
 initDrawControls();
 renderPresets();
 if (RMU.loadSharedComponents) {
@@ -3314,212 +3122,14 @@ renderChecks();
 renderStats();
 renderEmptyHint();
 renderSelReadout();
-let initialMode = 'draw';
-try { initialMode = localStorage.getItem(LEFT_MODE_KEY) || 'draw'; } catch (e) { /* ignore */ }
+let initialMode = 'layers';
+try { initialMode = localStorage.getItem(LEFT_MODE_KEY) || 'layers'; } catch (e) { /* ignore */ }
 setLeftMode(initialMode);
 lastSelectedKey = Model.s.selected.join(',');
 lastFrameKey = Model.cur() + ':' + Model.curFigs().length;
-if (!Model.curFigs().length && !localStorage.getItem('rmjitui.welcomed')) {
-  localStorage.setItem('rmjitui.welcomed', '1');
-  toast('欢迎 — 按 F1 查看协议速查, 从左侧预设库插入准星试试', 'info');
-}
 /* ============ 固件仿真 ============ */
-const FwSimUI = {
-  session: null,
-  figs: [],
-  timer: null,
-  open() {
-    if (Runner.playing) Runner.stop();
-    if (View.runtime) View.setRuntime(null);
-    this.figs = Model.curFigs().map(f => JSON.parse(JSON.stringify(f)));
-    this.session = RMU.FwSim.createSession(Model.s.project);
-    this.session.boot();
-    this.buildControls();
-    this.buildChain();
-    this.render();
-    openModal('#modalFwSim');
-    clearInterval(this.timer);
-    /* 固件每 150ms 走一步重发，客户端靠这个慢慢自愈 */
-    this.timer = setInterval(() => {
-      if (!this.session) return;
-      this.session.advance(150);
-      this.render();
-    }, 150);
-  },
-  close() {
-    clearInterval(this.timer);
-    this.timer = null;
-    this.session = null;
-    View.setRuntime(null);
-    View.invalidate();
-  },
-  buildControls() {
-    const box = $('#fwsimControls');
-    box.innerHTML = '';
-    this.controls = {};
-    const dyn = this.figs.filter(f => RMU.figureRole(f) === 'dynamic');
-    if (!dyn.length) {
-      box.innerHTML = '<p class="prop-placeholder">本帧没有动态图元。把状态/数值设为「动态」后再来。</p>';
-      return;
-    }
-    for (const f of dyn) {
-      /* 只给"内容会变"的图元出控件：字符/数字。纯几何图元(圆环、进度条)由别的状态驱动，不直接编辑 */
-      if (f.type !== 'text' && f.type !== 'int' && f.type !== 'float') continue;
-      const row = el('div', 'fwsim-row');
-      const label = el('span', 'fwsim-label', (f.label || f.name) + (f.type === 'text' ? '' : ` (${f.type})`));
-      row.appendChild(label);
-      if (f.type === 'text' && f.dyn && f.dyn.textMap) {
-        const keys = Object.keys(f.dyn.textMap).sort((a, b) => Number(a) - Number(b));
-        const sel = el('select', 'select');
-        for (const k of keys) {
-          const o = document.createElement('option');
-          o.value = k;
-          o.textContent = String(f.dyn.textMap[k]).trim() || '(空)';
-          sel.appendChild(o);
-        }
-        /* 初始选中当前文本对应的状态 */
-        const cur = String(f.text || '').trim();
-        const hit = keys.find(k => String(f.dyn.textMap[k]).trim() === cur);
-        sel.value = hit !== undefined ? hit : keys[0];
-        sel.dataset.name = f.name;
-        sel.addEventListener('change', () => {
-          /* 固件会把 textMap 对应的文本 + colorMap 对应的颜色一起写进结构体再发 CHANGE */
-          const k = sel.value;
-          const patch = { text: String(f.dyn.textMap[k] ?? '') };
-          if (f.dyn.colorMap && f.dyn.colorMap[k] !== undefined) patch.color = f.dyn.colorMap[k];
-          this.patch(f.name, patch);
-        });
-        row.appendChild(sel);
-        this.controls[f.name] = sel;
-      } else if (f.type === 'text') {
-        const inp = el('input', 'scenario-input');
-        inp.value = f.text || '';
-        inp.maxLength = RMU.LIMITS.textMax;
-        inp.dataset.name = f.name;
-        inp.addEventListener('input', () => this.patch(f.name, { text: inp.value }));
-        row.appendChild(inp);
-      } else {
-        const inp = el('input', 'scenario-input');
-        inp.type = 'number';
-        inp.step = f.type === 'float' ? '0.01' : '1';
-        inp.value = f.value || 0;
-        inp.dataset.name = f.name;
-        inp.addEventListener('input', () => this.patch(f.name, { value: Number(inp.value) }));
-        row.appendChild(inp);
-      }
-      box.appendChild(row);
-    }
-  },
-  /* UI 链路：把"导入代码时识别出来的因果"摊开 —— 谁是静态、谁被什么驱动、变化时发什么 */
-  buildChain() {
-    const box = $('#fwsimChain');
-    if (!box) return;
-    const rows = [];
-    for (const f of this.figs) {
-      const role = RMU.figureRole(f);
-      let drive = '不变';
-      let op = 'ADD 一次';
-      if (role === 'dynamic') {
-        const isGeom = ['x', 'y', 'x2', 'y2', 'r', 'rx', 'ry', 'a0', 'a1'].includes(f.dyn && f.dyn.effect);
-        if (f.dyn && f.dyn.textMap && Object.keys(f.dyn.textMap).length) {
-          drive = `状态机 · ${Object.keys(f.dyn.textMap).length} 态 · ${f.dyn.signal || '无信号名'}`;
-          op = 'CHANGE 文本' + (f.dyn.colorMap ? ' + 颜色(客户端不改)' : '');
-        } else if (f.dyn && f.dyn.colorMap) {
-          drive = `颜色切换 · ${f.dyn.signal || '无信号名'}`;
-          op = 'CHANGE 颜色 → 客户端不生效';
-        } else if (f.dyn && f.dyn.enabled && isGeom) {
-          drive = `数值 → 几何(${f.dyn.effect}) · ${f.dyn.signal}`;
-          op = 'CHANGE 几何';
-        } else if (f.dyn && f.dyn.enabled && f.dyn.effect === 'text') {
-          drive = `数值 → 文本 · ${f.dyn.signal}`;
-          op = 'CHANGE 文本';
-        } else if (f.type === 'int' || f.type === 'float') {
-          drive = '数值';
-          op = 'CHANGE 数值';
-        } else if (f.type === 'text') {
-          drive = '文本';
-          op = 'CHANGE 文本';
-        } else {
-          drive = '几何（无绑定，仅自愈重发）';
-          op = '周期 ADD';
-        }
-      }
-      rows.push({ name: f.name, label: f.label && f.label !== f.name ? f.label : '', type: f.type, role, drive, op });
-    }
-    box.innerHTML = rows.map(r => `
-      <div class="fwsim-chain-row">
-        <span class="mono-x fc-name">${r.name}</span>
-        <span class="fc-type">${RMU.FIG_LABELS[r.type] || r.type}</span>
-        <span class="fc-role ${r.role === 'dynamic' ? 'is-dyn' : 'is-sta'}">${r.role === 'dynamic' ? '动态' : '静态'}</span>
-        <span class="fc-drive">${r.drive}</span>
-        <span class="fc-op">${r.op}</span>
-      </div>`).join('') || '<div class="fwsim-line">本帧没有图元</div>';
-  },
-  patch(name, patch) {
-    const f = this.figs.find(x => x.name === name);
-    if (!f) return;
-    Object.assign(f, patch);
-    if (!this.session) return;
-    this.session.update(this.figs);
-    this.render();
-  },
-  render() {
-    if (!this.session) return;
-    View.setRuntime(this.session.figures);
-    const shown = this.session.figures.length;
-    const total = this.figs.length;
-    const dropped = this.session.client.log.reduce((a, r) => a + r.results.filter(x => !x.ok).length, 0);
-    const st = this.session.byteStats;
-    $('#fwsimState').textContent = `${shown}/${total} 个在屏 · ${st.packets} 包 ${st.bytes}B · 丢包 ${dropped}`;
-    const log = $('#fwsimLog');
-    const tail = this.session.packets.slice(-12).reverse();
-    log.innerHTML = tail.map(p => {
-      const names = (p.figs || []).map(f => f.name).join(' ');
-      const tag = p.op === 'delAll' ? '清屏' : p.op === 'add' ? 'ADD' : p.op === 'change' ? 'CHANGE' : p.op;
-      return `<div class="fwsim-line"><span class="mono-x">${String(Math.round(p.t)).padStart(5)}ms</span> ${tag} ${names} <span class="mono-x">${p.byteLen || 0}B</span></div>`;
-    }).join('') || '<div class="fwsim-line">—</div>';
-    $('#fwsimCount').textContent = `${this.session.packets.length} 包`;
-  },
-};
-$('#btnFwSim').addEventListener('click', () => FwSimUI.open());
-$('#fwsimCellRatio').addEventListener('change', e => {
-  RMU.CELL_RATIO = Math.max(0.4, Math.min(1.2, Number(e.target.value) || 1));
-  try { localStorage.setItem('rmjitui.cellRatio', String(RMU.CELL_RATIO)); } catch (err) { /* ignore */ }
-  View.invalidate();
-  if (FwSimUI.session) FwSimUI.render();
-});
-try { const cr = Number(localStorage.getItem('rmjitui.cellRatio')); if (cr > 0.4 && cr <= 1.2) { RMU.CELL_RATIO = cr; $('#fwsimCellRatio').value = String(cr); } } catch (e) { /* ignore */ }
-$('#modalFwSim').addEventListener('click', e => {
-  if (e.target.closest('[data-close]') || e.target.id === 'modalFwSim') FwSimUI.close();
-});
-$('#fwsimExport').addEventListener('click', () => {
-  if (!FwSimUI.session) return;
-  const bytes = RMU.concatFrames(FwSimUI.session.byteFrames);
-  const st = FwSimUI.session.byteStats;
-  const blob = new Blob([bytes], { type: 'application/octet-stream' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'fwsim-0x0301.bin';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  toast(`已导出这次会话真实发过的字节：${st.packets} 包 / ${st.bytes}B（可用串口 TX 或 vserial-bridge 回灌）`, 'info');
-});
-$('#fwsimReconnect').addEventListener('click', () => {
-  if (!FwSimUI.session) return;
-  FwSimUI.session.reconnect();
-  FwSimUI.render();
-  toast('客户端已重启：本地 UI 被清空，只能靠固件重发慢慢长回来', 'warn');
-});
-$('#fwsimReset').addEventListener('click', () => {
-  if (!FwSimUI.session) return;
-  FwSimUI.figs = Model.curFigs().map(f => JSON.parse(JSON.stringify(f)));
-  FwSimUI.session = RMU.FwSim.createSession(Model.s.project);
-  FwSimUI.session.boot();
-  FwSimUI.buildControls();
-  FwSimUI.render();
-});
-
-window.FwSimUI = FwSimUI; /* 供测试/外部驱动 */
+Workbench.initialize(toast);
+if (firstLaunch && !Model.curFigs().length) buildTemplate('studio', true);
 
 /* PWA: 安装/离线由 service worker 提供; file:// 下不注册 */
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

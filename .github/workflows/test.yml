@@ -18,7 +18,7 @@ jobs:
         run: npm ci
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
-      - name: Run protocol / dynamic / import / codegen tests
-        run: node tests/run.js
+      - name: Run authoring, protocol, preview and host C regressions
+        run: npm test
       - name: Run browser smoke test
         run: npm run test:e2e

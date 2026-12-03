@@ -37,6 +37,8 @@ function textOf(f) {
   return RMU.figureText ? RMU.figureText(f) : String((f && f.text) || '');
 }
 function figBounds(f) {
+  const points = editableOutline(f);
+  if (points) return pointBounds(points);
   switch (f.type) {
     case 'line': case 'rect':
       return { x0: Math.min(f.x, f.x2), x1: Math.max(f.x, f.x2), y0: Math.min(f.y, f.y2), y1: Math.max(f.y, f.y2) };
@@ -197,9 +199,7 @@ function approxArc(f, deg, c) {
   const steps = Math.max(4, Math.min(36, Math.ceil(sweep / 10)));
   const pts = [];
   for (let i = 0; i <= steps; i++) {
-    const a = (f.a0 + sweep * i / steps - 90) * Math.PI / 180;
-    const x = f.x + f.rx * Math.cos(a);
-    const y = f.y + f.ry * Math.sin(a);
+    const [x, y] = pointOnArc(f, f.a0 + sweep * i / steps);
     pts.push(rotatePoint(x, y, c.cx, c.cy, deg));
   }
   const out = [];
@@ -243,7 +243,7 @@ function scale(figs, sx, sy, anchor, opts) {
     if (o.type === 'rect') normalizeRect(o);
     if (o.type === 'round') {
       const rx = Math.max(1, f.r * sx), ry = Math.max(1, f.r * sy);
-      if (Math.abs(rx - ry) < 0.75) o.r = Math.max(1, coord(Math.sqrt(rx * ry)));
+      if (Math.abs(rx - ry) < 0.75) o.r = clamp(rnd(Math.sqrt(rx * ry)), 1, L.radiusMax);
       else { o.type = 'ellipse'; delete o.r; o.rx = Math.max(1, coord(rx)); o.ry = Math.max(1, coord(ry)); }
     } else if (o.type === 'ellipse' || o.type === 'arc') {
       o.rx = Math.max(1, coord(f.rx * sx));
@@ -289,5 +289,260 @@ function flip(figs, axis) {
   return { figs: out, warnings: [...warnings] };
 }
 
-window.RMTransform = { bounds, figBounds, rotate, scale, flip, rotatePoint };
+/* Editable primitives retain their local geometry and an optional linear transform.
+ * The centre is kept in the ordinary editable coordinates. Only exports lower outlines. */
+const IDENTITY = [1, 0, 0, 1];
+const AFFINE_TYPES = new Set(['rect', 'round', 'ellipse', 'arc']);
+const SHAPES = {triangle:'三角形', diamond:'菱形', pentagon:'五边形', hexagon:'六边形',
+  star:'星形', arrow:'箭头', roundrect:'圆角矩形'};
+
+function compoundType(f) {
+  return f.type === 'rect' && Object.hasOwn(SHAPES, f._shape) ? f._shape : null;
+}
+
+function compoundPoints(f, stepsPerCorner) {
+  const x0 = Math.min(f.x, f.x2), x1 = Math.max(f.x, f.x2);
+  const y0 = Math.min(f.y, f.y2), y1 = Math.max(f.y, f.y2);
+  const w = x1 - x0, h = y1 - y0;
+  const cx = (x0+x1)/2, cy = (y0+y1)/2;
+  const shape = compoundType(f);
+  let points;
+  if (shape === 'triangle') points = [[cx,y1],[x1,y0],[x0,y0]];
+  else if (shape === 'diamond') points = [[cx,y1],[x1,cy],[cx,y0],[x0,cy]];
+  else if (shape === 'arrow') {
+    const normalized = [[-.5,.28],[.18,.28],[.18,.5],[.5,0],[.18,-.5],[.18,-.28],[-.5,-.28]];
+    const sign = f._shapeReverse ? -1 : 1;
+    points = normalized.map(([x,y]) => f._shapeAxis === 'y'
+      ? [cx + y*w, cy + x*h*sign] : [cx + x*w*sign, cy + y*h]);
+  } else if (shape === 'roundrect') {
+    points = roundRectCorners(f).flatMap(([x,y,start]) => Array.from({length:stepsPerCorner+1}, (_, i) =>
+      pointOnArc({x,y,rx:roundRectRadius(f),ry:roundRectRadius(f)}, start + i*90/stepsPerCorner)));
+  } else {
+    const count = shape === 'pentagon' ? 5 : shape === 'hexagon' ? 6 : 10;
+    points = Array.from({length:count}, (_, i) => {
+      const angle = 2 * Math.PI * i / count;
+      const r = shape === 'star' && i%2 ? .44 : 1;
+      return [cx + Math.sin(angle)*w*r/2, cy + Math.cos(angle)*h*r/2];
+    });
+  }
+  return points.concat([points[0]]);
+}
+
+function roundRectRadius(f) {
+  return Math.min(Math.abs(f.x2-f.x),Math.abs(f.y2-f.y))/5;
+}
+
+function roundRectCorners(f) {
+  const x0=Math.min(f.x,f.x2), x1=Math.max(f.x,f.x2);
+  const y0=Math.min(f.y,f.y2), y1=Math.max(f.y,f.y2);
+  const r=roundRectRadius(f);
+  return [[x1-r,y1-r,0],[x1-r,y0+r,90],[x0+r,y0+r,180],[x0+r,y1-r,270]];
+}
+
+function roundRectPrimitives(f) {
+  const r = roundRectRadius(f);
+  const corners = roundRectCorners(f);
+  return corners.flatMap(([x,y,a], i) => {
+    const arc = {...basePiece(f,'arc'), x:rnd(x),y:rnd(y),rx:rnd(r),ry:rnd(r),a0:a,a1:(a+90)%360};
+    const [nx,ny,na] = corners[(i+1)%4];
+    const [x0,y0] = pointOnArc(arc,a+90);
+    const [x1,y1] = pointOnArc({x:rnd(nx),y:rnd(ny),rx:arc.rx,ry:arc.ry},na);
+    return [arc,linePiece(f,x0,y0,x1,y1)];
+  });
+}
+
+function matrixOf(f) {
+  const m = f._matrix;
+  return AFFINE_TYPES.has(f.type) && Array.isArray(m) && m.length === 4 &&
+    m.every(value => Number.isFinite(value) && Math.abs(value) < 1e6) &&
+    Math.abs(m[0] * m[3] - m[1] * m[2]) > 1e-9 ? m : null;
+}
+
+function figureCenter(f) {
+  if (f.type === 'rect') return [(f.x + f.x2) / 2, (f.y + f.y2) / 2];
+  return [f.x, f.y];
+}
+
+function linearPoint([a, b, c, d], x, y) {
+  return [a * x + c * y, b * x + d * y];
+}
+
+function pointOnArc(f, degrees) {
+  const a = degrees * Math.PI / 180;
+  return [f.x + f.rx * Math.sin(a), f.y + f.ry * Math.cos(a)];
+}
+
+function arcAngle(f, x, y) {
+  const a = Math.atan2((x - f.x) / Math.max(1, f.rx), (y - f.y) / Math.max(1, f.ry));
+  return (a * 180 / Math.PI + 360) % 360;
+}
+
+function pointBounds(points) {
+  const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+}
+
+function editableOutline(f, forExport = false) {
+  const shape = compoundType(f);
+  const m = matrixOf(f) || (shape ? IDENTITY : null);
+  if (!m) return null;
+  const [cx, cy] = figureCenter(f);
+  let points;
+  if (shape) {
+    points = compoundPoints(f, forExport ? 5 : 16).map(([x,y]) => [x-cx,y-cy]);
+  } else if (f.type === 'rect') {
+    const x0 = f.x - cx, x1 = f.x2 - cx, y0 = f.y - cy, y1 = f.y2 - cy;
+    points = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+  } else {
+    const start = f.type === 'arc' ? f.a0 : 0;
+    const sweep = f.type === 'arc' ? ((f.a1 - start + 360) % 360 || 360) : 360;
+    const steps = Math.max(4, Math.ceil(sweep / (forExport ? 15 : 5)));
+    const arc = { x: 0, y: 0, rx: f.r ?? f.rx, ry: f.r ?? f.ry };
+    points = Array.from({length: steps + 1}, (_, i) => pointOnArc(arc, start + sweep * i / steps));
+  }
+  return points.map(([x,y]) => {
+    const [px,py] = linearPoint(m, x, y);
+    return [cx + px, cy + py];
+  });
+}
+
+function changeAffine(f, matrix, pivot, cx, cy) {
+  const [x, y] = linearPoint(matrix, cx - pivot.cx, cy - pivot.cy);
+  const dx = x + pivot.cx - cx, dy = y + pivot.cy - cy;
+  const next = { ...f, x: f.x + dx, y: f.y + dy };
+  if (f.type === 'rect') {
+    next.x2 = f.x2 + dx;
+    next.y2 = f.y2 + dy;
+  }
+  const [a, b, c, d] = matrixOf(f) || IDENTITY;
+  const [aa, bb] = linearPoint(matrix, a, b);
+  const [cc, dd] = linearPoint(matrix, c, d);
+  const nextMatrix = [aa, bb, cc, dd].map(v => Math.abs(v) < 1e-10 ? 0 : v);
+  if (nextMatrix.every((value, i) => Math.abs(value - IDENTITY[i]) < 1e-10)) delete next._matrix;
+  else next._matrix = nextMatrix;
+  return next;
+}
+
+function editableRotate(figs, degrees, pivot = bounds(figs)) {
+  if (!pivot) return [];
+  const a = degrees * Math.PI / 180;
+  const cos = Math.cos(a), sin = Math.sin(a);
+  const matrix = [cos, -sin, sin, cos];
+  return figs.map(f => AFFINE_TYPES.has(f.type)
+    ? changeAffine(f, matrix, pivot, ...figureCenter(f))
+    : rotateOne(f, degrees, pivot, null, new Set())[0]);
+}
+
+function editableScale(figs, sx, sy, anchor) {
+  return figs.map(f => matrixOf(f)
+    ? changeAffine(f, [sx, 0, 0, sy], {cx: anchor.x, cy: anchor.y}, ...figureCenter(f))
+    : scale([f], sx, sy, anchor).figs[0]);
+}
+
+function editableFlip(figs, axis) {
+  const pivot = bounds(figs);
+  if (!pivot) return [];
+  return figs.map(f => AFFINE_TYPES.has(f.type)
+    ? changeAffine(f, axis === 'h' ? [-1, 0, 0, 1] : [1, 0, 0, -1], pivot, ...figureCenter(f))
+    : flipOneAbout(f, axis, pivot));
+}
+
+function flipOneAbout(f, axis, pivot) {
+  const o = { ...f };
+  const key = axis === 'h' ? 'x' : 'y';
+  const center = axis === 'h' ? pivot.cx : pivot.cy;
+  o[key] = coord(2 * center - f[key]);
+  if (f.type === 'line') o[key + '2'] = coord(2 * center - f[key + '2']);
+  return o;
+}
+
+function protocolShape(f, outline) {
+  const [a, b, c, d] = matrixOf(f) || IDENTITY;
+  const shape = compoundType(f);
+  const axis = (Math.abs(b) < 1e-9 && Math.abs(c) < 1e-9) ||
+               (Math.abs(a) < 1e-9 && Math.abs(d) < 1e-9);
+  const figure = { ...f };
+  delete figure._matrix;
+  delete figure._shape;
+  delete figure._shapeAxis;
+  delete figure._shapeReverse;
+  if (shape === 'roundrect' && !matrixOf(f)) return roundRectPrimitives(figure);
+  if (shape) return outline.slice(0,-1).map(([x,y],i) => {
+    const [x2,y2] = outline[i+1];
+    return { ...basePiece(figure, 'line'), x:rnd(x), y:rnd(y), x2:rnd(x2), y2:rnd(y2) };
+  });
+  if (f.type === 'rect' && axis) {
+    const bb = pointBounds(outline);
+    return [{ ...figure, x: rnd(bb.x0), x2: rnd(bb.x1), y: rnd(bb.y0), y2: rnd(bb.y1) }];
+  }
+  const rx = f.r ?? f.rx, ry = f.r ?? f.ry;
+  const u = Math.hypot(a * rx, c * ry), v = Math.hypot(b * rx, d * ry);
+  if ((f.type === 'ellipse' || f.type === 'round') &&
+      Math.abs(a * b * rx * rx + c * d * ry * ry) < 1e-7 * Math.max(1, u * v)) {
+    if (Math.abs(u - v) < 0.5 && u <= L.radiusMax) {
+      const o = { ...figure, type:'round', r: rnd(u) };
+      delete o.rx; delete o.ry;
+      return [o];
+    }
+    delete figure.r;
+    return [{ ...figure, type:'ellipse', rx: rnd(u), ry: rnd(v) }];
+  }
+  if (f.type === 'arc' && axis) {
+    const o = { ...figure, rx: rnd(u), ry: rnd(v) };
+    const [x, y] = outline[0], [ex, ey] = outline.at(-1);
+    const start = normAngle(arcAngle(o, x, y)), end = normAngle(arcAngle(o, ex, ey));
+    return [{ ...o, a0: a * d - b * c < 0 ? end : start, a1: a * d - b * c < 0 ? start : end }];
+  }
+  return outline.slice(0, -1).map(([x,y], i) => {
+    const [x2,y2] = outline[i+1];
+    return { ...basePiece(figure, 'line'), x:rnd(x), y:rnd(y), x2:rnd(x2), y2:rnd(y2) };
+  });
+}
+
+function project(figures) {
+  const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+  const size = alphabet.length ** 3;
+  const used = new Set(figures.map(f => f.name));
+  const issues = [];
+  const out = [];
+  for (const f of figures) {
+    if (f.hidden) continue;
+    const outline = editableOutline(f, true);
+    if (!outline) { out.push(f); continue; }
+    const parts = protocolShape(f, outline);
+    if (f.dyn && f.dyn.enabled && f.dyn.effect !== 'color' &&
+        !(f.dyn.effect === 'state' && !f.dyn.geomMap)) {
+      issues.push({ level:'error', name:f.name, msg:'变换后的几何不能直接绑定协议坐标。请用原生图元绑定，或只绑定颜色。' });
+    }
+    if (parts.length > 1) {
+      issues.push({ level:'info', name:f.name, msg:'导出为 ' + parts.length + ' 个协议图元' });
+    }
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (i) {
+        let seed = 0;
+        for (const ch of f.name + '/' + i) seed = (seed * 33 + ch.charCodeAt(0)) % size;
+        let count = 0;
+        while (count++ < size) {
+          const a = alphabet.length;
+          const name = alphabet[Math.floor(seed / (a*a))] + alphabet[Math.floor(seed / a) % a] + alphabet[seed % a];
+          if (!used.has(name)) { part.name = name; used.add(name); break; }
+          seed = (seed + 1) % size;
+        }
+        if (part.name === f.name) {
+          issues.push({ level:'error', name:f.name, msg:'协议图元名称已用完' });
+          continue;
+        }
+      }
+      out.push(part);
+    }
+  }
+  return { figures: out, issues };
+}
+
+RMU.authorFigureLabel = f => SHAPES[compoundType(f)] || RMU.FIG_LABELS[f.type];
+RMU.projectFigures = figures => project(figures).figures;
+RMU.projectGeometry = project;
+window.RMTransform = { bounds, figBounds, rotate, scale, flip, rotatePoint,
+  matrixOf, compoundType, editableOutline, editableRotate, editableScale, editableFlip, pointOnArc, arcAngle };
 })();

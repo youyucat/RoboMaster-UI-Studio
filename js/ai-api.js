@@ -397,11 +397,13 @@ function exec(command, args) {
         return { format, bytes: bytes.length, base64: bytesToBase64(bytes) };
       }
       if (format === 'c') {
-        const r = RMU.generateC(p, { mode: args.mode || 'mixed', backend: args.backend || 'raw' });
+        const legacy = args.mode !== undefined || args.backend === 'native';
+        const r = legacy ? RMU.generateC(p, { mode: args.mode || 'mixed', backend: args.backend || 'raw' })
+          : RMU.generateFirmware(p, { frame: args.frame || p.cur, backend: args.backend || 'payload' });
         return { format, ok: r.ok, mode: r.mode, backend: r.backend, files: r.files, diagnostics: r.diagnostics, stats: r.stats };
       }
       if (format === 'png') {
-        const figs = Model.curFigs().slice().sort((a, b) => a.layer - b.layer);
+        const figs = RMU.projectFigures(Model.curFigs()).sort((a, b) => a.layer - b.layer);
         const c = document.createElement('canvas');
         c.width = L.screenW; c.height = L.screenH;
         const ctx = c.getContext('2d');

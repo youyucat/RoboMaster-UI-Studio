@@ -12,10 +12,14 @@ const clone = v => JSON.parse(JSON.stringify(v));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const DEFAULT_SIGNALS = [
-  { id: 'heat', name: '枪管热量', min: 0, max: 100, period: 4, wave: 'sine', phase: 0, unit: '%' },
-  { id: 'power', name: '底盘功率', min: 0, max: 80, period: 5, wave: 'triangle', phase: 0.2, unit: 'W' },
-  { id: 'hp', name: '机器人血量', min: 0, max: 600, period: 7, wave: 'triangle', phase: 0.35, unit: 'HP' },
-  { id: 'cap', name: '超级电容', min: 0, max: 255, period: 6, wave: 'sine', phase: 0.5, unit: '' },
+  { id: 'heat', name: '枪管热量', min: 0, max: 100, period: 4, wave: 'sine', phase: 0, unit: '%',
+    source: '0x0202 shooter_17mm_barrel_heat + 0x0201 冷却/上限（2027 协议表1-12/1-13；步兵 230/88、哨兵 260、重装 250；每发 17mm +10 热量）' },
+  { id: 'power', name: '底盘功率', min: 0, max: 120, period: 5, wave: 'triangle', phase: 0.2, unit: 'W',
+    source: 'app 层实时功率；0x0201 chassis_power_limit 是上限（2027：重装 50、步兵 75/90、哨兵 100、RMUL 步兵 120W；0x0202 前 8 字节 Reserved）' },
+  { id: 'hp', name: '机器人血量', min: 0, max: 600, period: 7, wave: 'triangle', phase: 0.35, unit: 'HP',
+    source: '0x0201 current_HP / maximum_HP（2027 协议表1-12）' },
+  { id: 'cap', name: '缓冲能量', min: 0, max: 60, period: 6, wave: 'sine', phase: 0.5, unit: 'J',
+    source: '0x0202 buffer_energy（J）；2027 规则 3.3.1.4 缓冲能量上限 60J，超功率先扣缓冲、耗尽后断电 5s' },
 ];
 const WAVES = ['sine', 'triangle', 'saw', 'square', 'step'];
 const WAVE_INFO = {
@@ -62,6 +66,12 @@ function normalize(raw) {
     const steps = Array.isArray(s.steps) && s.steps.length
       ? s.steps.slice(0, 16).map(v => num(v, -1000000, 1000000, min))
       : [min, max];
+    const stepLabels = Object.fromEntries(steps.flatMap(value => {
+      const label = s.stepLabels && Object.hasOwn(s.stepLabels, value) ? text(s.stepLabels[value], 32) : '';
+      return label ? [[value, label]] : [];
+    }));
+    /* source: 真实工程里的数据来源（裁判系统命令字 + 字段），只用于提示和导出文档。 */
+    const source = text(s.source, 160);
     signals.push({
       id,
       name: text(s.name, 32) || id,
@@ -71,6 +81,8 @@ function normalize(raw) {
       wave: WAVES.includes(s.wave) ? s.wave : 'sine',
       phase: num(s.phase, 0, 1, 0),
       steps,
+      ...(Object.keys(stepLabels).length ? { stepLabels } : {}),
+      ...(source ? { source } : {}),
       unit: text(s.unit, 12),
     });
   }
@@ -165,11 +177,11 @@ function normalizeDyn(f, project) {
   const d = f && f.dyn && typeof f.dyn === 'object' ? f.dyn : null;
   if (!d) return null;
   const dyn = ensure(project);
-  const sig = dyn.signals.find(s => s.id === d.signal) || dyn.signals[0];
+  const id = text(d.signal, 24).replace(/[^A-Za-z0-9_]/g, '_');
   const effect = EFFECTS.some(e => e.key === d.effect) ? d.effect : 'x2';
   return {
     enabled: !!d.enabled,
-    signal: sig ? sig.id : '',
+    signal: id || (!d.enabled ? dyn?.signals[0]?.id || '' : ''),
     effect,
     min: num(d.min, -1000000, 1000000, 0),
     max: num(d.max, -1000000, 1000000, 100),
@@ -191,8 +203,7 @@ function baseValue(f, effect) {
 function apply(f, project, t) {
   const d = f && f.dyn;
   if (!d || !d.enabled) return f;
-  const sig = (project.dynamic && project.dynamic.signals || []).find(s => s.id === d.signal)
-    || (project.dynamic && project.dynamic.signals || [])[0];
+  const sig = (project.dynamic && project.dynamic.signals || []).find(s => s.id === d.signal);
   if (!sig) return f;
   const ov = project.dynamic && project.dynamic.overrides && Object.prototype.hasOwnProperty.call(project.dynamic.overrides, sig.id)
     ? Number(project.dynamic.overrides[sig.id]) : null;

@@ -218,7 +218,7 @@ await RMDesign.bind('A02', {
 await RMDesign.validate();
 const png = await RMDesign.export('png');       // dataUrl
 const bin = await RMDesign.export('bin');       // base64 + 字节数
-const c = await RMDesign.export('c', { mode: 'mixed', backend: 'raw' });
+const c = await RMDesign.export('c', { backend: 'payload' });
 const files = c.files;                          // rm_ui.h/.c/... 
 ```
 
